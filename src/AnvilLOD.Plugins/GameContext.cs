@@ -252,7 +252,9 @@ public sealed class GameContext : IDisposable
             return AssetIndex.Create(release, archives, prefix => vdi.EnumerateLoose(prefix), key =>
             {
                 var p = vdi.FindLoose(key);
-                return p is null ? null : new FileInfo(p);
+                // The index is a snapshot from the start of the run; a mod manager reinstalling a mod mid-run takes its files away. Check the disk,
+                // so a vanished file reads as "not there" instead of blowing up every caller that asks for its size.
+                return p is null || !File.Exists(p) ? null : new FileInfo(p);
             }, filter);
         }
 
@@ -263,6 +265,20 @@ public sealed class GameContext : IDisposable
         {
             _rootFiles = () => vdi.RootFileNames.Select(n => (n, vdi.ResolveRootFile(n)!)),
         };
+    }
+
+    /// <summary>
+    /// The editor ID of a worldspace from the plugin file name and local FormID a data file stores (AnvilLOD.dyn), or null when this load order
+    /// does not have it.
+    /// </summary>
+    public string? WorldspaceEditorId(string pluginFileName, uint localId)
+    {
+        try
+        {
+            var key = Mutagen.Bethesda.Plugins.ModKey.FromFileName(pluginFileName);
+            return LinkCache.TryResolve<IWorldspaceGetter>(new Mutagen.Bethesda.Plugins.FormKey(key, localId), out var ws) ? ws.EditorID : null;
+        }
+        catch (Exception ex) when (ex is ArgumentException or InvalidOperationException or FormatException) { return null; }
     }
 
     public void Dispose()

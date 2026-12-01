@@ -44,7 +44,7 @@ public sealed class AppSettings
     public int OccHeight { get; set; }                // extra observer height
     public int OccRadius { get; set; } = 100;         // cells
     public string OccMode { get; set; } = "-Flat +Border";
-    public int OccClearance { get; set; } = 3072;     // AnvilLOD's own occlusion: units a hill must stand above the line of sight to hide what is behind it (larger = safer)
+    public int OccClearance { get; set; } = 512;      // AnvilLOD's own occlusion: safety margin on the line of sight, in units (larger = safer); the ray itself is tested against the terrain
     public int OccThreads { get; set; }               // threads that read the object LOD meshes (memory!): 0 = by the installed RAM, 1, 2, 4 or -1 = no limit
     public string? XLodGenFolder { get; set; }       // folder with xLODGenx64.exe (DynDOLOD's folder is DynDolodFolder)
     public string? XLodGenArgs { get; set; }         // extra command line arguments for xLODGen, as typed (for example a -i: switch with the path of a Skyrim.ini)

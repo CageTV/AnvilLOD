@@ -16,7 +16,7 @@ public partial class MainWindow
 
     private OcclusionTool OccTool => OccToolBox.SelectedIndex switch { 1 => OcclusionTool.DynDolod, 2 => OcclusionTool.Builtin, _ => OcclusionTool.XLodGen };
 
-    private static readonly int[] ClearanceChoices = [4096, 3072, 2048, 1024];
+    private static readonly int[] ClearanceChoices = [1024, 512, 256, 128];   // safety margin in units; the line of sight itself is tested per ray
 
     private bool _occLoading;   // filling the page from the settings: the change handlers must not write back
 

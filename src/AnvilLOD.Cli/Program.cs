@@ -16,6 +16,12 @@ public static class Program
           AnvilLOD dyncheck --dyndolod-output <folder> --mo2 <instance> [--csv <file>]
                                          Read-only: DynDOLOD's dynamic LOD references (DynDOLOD_Data\*_Objects.txt) against the
                                          load order as it is now: sources that moved, were deleted or are gone. Writes nothing.
+          AnvilLOD check-water [--dyn <AnvilLOD.dyn>] [--output <folder>] [--mo2 <instance> | --data <path>]
+                                         Read-only preflight for the pond-sheet rule: reads the installed AnvilLOD.dyn and the meshes and
+                                         BSAs this load order sees, then reports how many flat pond sheets the next generate would
+                                         leave out, which cells keep theirs (and why), and any terrain LOD quad it could not read.
+                                         Writes nothing and needs no generate. --dyn defaults to the --output folder's
+                                         SKSE\Plugins\AnvilLOD\AnvilLOD.dyn.
           AnvilLOD stale --baseline <file> --snapshot|--check|--refresh [scan options]
                                          Read-only staleness report for LOD another tool made (DynDOLOD, xLODGen).
                                          --snapshot right after that tool finished records what every object-LOD block
@@ -124,7 +130,14 @@ public static class Program
           --map-objects <mode>      LOD 32 objects for the world map: auto (default; level 0 when A Clear Map of Skyrim is loaded, else rules only), rules, 0, 1 or 2 (that level's LOD mesh)
           --no-map-trees            With --tree-3d: no tree cards in LOD 32, so no trees on the world map (LOD 4 to 16 unchanged)
           --occlusion               Work out the occlusion data (Occlusion.esp) ourselves instead of running xLODGen (EXPERIMENTAL)
-          --occlusion-clearance <u> Units a hill must stand above the line of sight to hide what is behind it (default 3072; larger = safer, hides less)
+          --occlusion-clearance <u> Safety margin on the line of sight (default 512; larger = safer, hides less). The ray itself is tested against the
+                                 terrain and object heights, so this only covers what a 128-unit grid cannot show
+          --occlusion-objects-block Let the object LOD (buildings, rocks, trees) block the view too. Off since 0.2.87: in a game it hid whole regions at
+                                  once (rocks, tree cards and buildings raised over their whole footprint are walls to an eye near the ground)
+          --occlusion-mesh-cover   Let the object LOD block as its own rasterized geometry instead of the rectangle of its footprint (P3). A tower then hides only
+                                    where the tower is, where the footprint mode hides everything in its bounding box - which is what put region-sized holes in the
+                                    landscape on 2026-11-30. Off by default; needs --occlusion. Compare it against the default on one scan before using it.
+          --occlusion-terrain-only  Kept for scripts: the bare landscape blocks and the object LOD does not. That is now the default, so it changes nothing (the flag stays so old scripts keep working)
           --occlusion-folder <dir>  Where Occlusion.esp goes (default: the output folder; also works with scan)
           --no-trees             Don't build billboard tree LOD (.lst/.btt + atlas)
           --render-trees         Trees without a TexGen billboard get one drawn from their own model, so TexGen is not needed
@@ -238,6 +251,7 @@ public static class Program
                 "generate" => RunScan(Checked(CliArgs.Parse(args[1..])), generate: true),
                 "stale" => RunStale(Checked(CliArgs.Parse(args[1..])), args[1..]),
                 "dyncheck" => RunDynCheck(Checked(CliArgs.Parse(args[1..]))),
+                "check-water" => RunCheckWater(Checked(CliArgs.Parse(args[1..]))),
                 "author" => RunAuthor(Checked(CliArgs.Parse(args[1..]))),
                 "lodmaker" => RunLodMaker(Checked(CliArgs.Parse(args[1..]))),
                 "convert-lod" => RunConvertLod(Checked(CliArgs.Parse(args[1..]))),
@@ -462,7 +476,7 @@ public static class Program
             IceInset: a.Get("ice-inset") is { } ii && float.TryParse(ii, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var iip) ? Math.Clamp(iip, 0f, 64f) : AnvilLOD.Meshes.LodInset.DefaultIce,
             MountainFit: !a.Has("no-mountain-fit"),
             MountainInset: a.Get("mountain-inset") is { } mi && float.TryParse(mi, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var mip) ? Math.Clamp(mip, 0f, 64f) : 12f,
-            Occlusion: a.Has("occlusion") ? new AnvilLOD.Core.Occlusion.OcclusionSettings(Clearance: a.Get("occlusion-clearance") is { } oc && float.TryParse(oc, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ocv) ? Math.Max(0f, ocv) : 3072f, ParentClearance: a.Get("occlusion-clearance") is { } oc2 && float.TryParse(oc2, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ocv2) ? Math.Max(0f, ocv2) : 3072f) : null,
+            Occlusion: a.Has("occlusion") ? new AnvilLOD.Core.Occlusion.OcclusionSettings(Clearance: a.Get("occlusion-clearance") is { } oc && float.TryParse(oc, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out var ocv) ? Math.Max(0f, ocv) : 512f, ObjectsBlock: a.Has("occlusion-objects-block"), MeshCover: a.Has("occlusion-mesh-cover")) : null,
             OcclusionFolder: a.Get("occlusion-folder"),
             MapObjectLevel: a.Get("map-objects")?.ToLowerInvariant() switch { null or "auto" => -2, "rules" => -1, "0" => 0, "1" => 1, "2" => 2, var bad => throw new CliArgException($"--map-objects must be auto, rules, 0, 1 or 2 (got '{bad}').") },
             SnowCover: a.Get("snow-cover") switch { "off" => 0, "bright" => 2, _ => 1 },
@@ -662,6 +676,114 @@ public static class Program
     };
 
     /// <summary>Read-only: DynDOLOD's dynamic LOD references against the load order as it is now (moved, deleted or missing sources).</summary>
+    /// <summary>
+    /// Read-only preflight for the pond-sheet rule: reads the installed AnvilLOD.dyn and the same mesh/BSA set a generate would see, and reports
+    /// what the next generate would leave out - plus any terrain LOD quad it could not read, which is how the rule goes quiet.
+    /// </summary>
+    private static int RunCheckWater(CliArgs a)
+    {
+        var gameOptions = a.Get("mo2") is { } mo2Folder
+            ? new GameContextOptions(Mode: GameSourceMode.Mo2Instance, Mo2InstanceFolder: mo2Folder, Mo2Profile: a.Get("profile"), Mo2Locations: Mo2LocationsFromArgs(a))
+            : new GameContextOptions(a.Get("data"), a.Get("plugins"));
+
+        var dynPath = a.Get("dyn");
+        if (dynPath is null)
+        {
+            var folder = a.Get("output") ?? OutputFolder.DefaultFolder(gameOptions);
+            var candidate = Path.Combine(folder, DynamicLodWriter.RelativePath.Replace('\\', Path.DirectorySeparatorChar));
+            if (!File.Exists(candidate))
+                throw new CliArgException($"check-water needs the AnvilLOD.dyn to read, and there is none at {candidate}. "
+                                          + "Pass --dyn <file> (the SKSE\\Plugins\\AnvilLOD\\AnvilLOD.dyn of the installed output) or --output <that folder>.");
+            dynPath = candidate;
+        }
+        if (!File.Exists(dynPath)) throw new CliArgException($"No AnvilLOD.dyn at {dynPath}.");
+
+        var total = Stopwatch.StartNew();
+        var progress = new SyncProgress(m => Console.WriteLine($"[{total.Elapsed:mm\\:ss\\.f}] {m}"));
+        using var game = GameContext.Open(gameOptions, progress);
+        Console.WriteLine($"Source: {game.SourceDescription}");
+        foreach (var w in game.Warnings) Console.WriteLine("WARNING: " + w);
+
+        var entries = DynamicLodReader.Read(dynPath);
+        Console.WriteLine($"AnvilLOD.dyn: {dynPath} ({entries.Count:N0} entries)");
+
+        // The file stores the worldspace as a plugin + FormID; the name is what the rule and the terrain reader use.
+        var worlds = new Dictionary<(string Plugin, uint Id), string?>();
+        string? WorldOf(DynamicLodReader.Entry e)
+        {
+            var key = (e.WorldspacePlugin, e.WorldspaceLocalId);
+            if (!worlds.TryGetValue(key, out var name)) worlds[key] = name = game.WorldspaceEditorId(e.WorldspacePlugin, e.WorldspaceLocalId);
+            return name;
+        }
+
+        var grid = entries.Where(e => e.IsGridObject && !e.Glow && !e.NativeBacked)
+            .Select(e => (Entry: e, World: WorldOf(e))).Where(x => x.World is not null).ToList();
+        if (grid.Count == 0)
+        {
+            Console.WriteLine("No grid objects in this AnvilLOD.dyn, so there is nothing for the water rule to look at.");
+            return 0;
+        }
+        var worldspaces = grid.Select(x => x.World!).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
+        Console.WriteLine($"Worldspaces: {string.Join(", ", worldspaces)}");
+
+        var terrain = TerrainReader.Read(game, worldspaces);
+        Console.WriteLine($"Terrain cells: {terrain.Heights.CellCount:N0} (LAND + cell water) in {terrain.Elapsed.TotalSeconds:F1}s");
+        var assets = game.BuildAssets(key => key.StartsWith("meshes\\terrain\\", StringComparison.Ordinal));
+        Console.WriteLine($"Assets: {assets.ArchiveCount:N0} archives, {assets.ArchivedFileCount:N0} terrain files indexed in {assets.IndexTime.TotalSeconds:F1}s");
+        foreach (var s in assets.SkippedArchives) Console.WriteLine("WARNING: archive skipped: " + s);
+
+        var lodWater = new TerrainLodWater(assets);
+        int ponds = 0, drops = 0, exact = 0, lip = 0, oversized = 0, noWater = 0, shelf = 0, below = 0, dry = 0, unreadable = 0;
+        var byCell = new Dictionary<(string Ws, int X, int Y), int>();
+        var missing = new Dictionary<(string Ws, int X, int Y), string>();
+        foreach (var (e, world) in grid)
+        {
+            if (!WaterStandIns.IsFlatPond(e.Mesh)) continue;
+            ponds++;
+            // The same questions, in the same order, as WaterStandIns.TerrainLodWaterCoverage; the reason counts are only for this report and
+            // the drop/keep decision below still comes from that method, so this can never disagree with a generate.
+            if (WaterStandIns.PondSize(e.Mesh) * (e.Scale > 0f ? e.Scale : 1f) > CellCoord.CellSize) { oversized++; continue; }
+            if (terrain.Heights.WaterAt(world!, e.Position.X, e.Position.Y) is not { } water) { noWater++; continue; }
+            var cell = CellCoord.FromWorld(e.Position.X, e.Position.Y);
+            var cover = WaterStandIns.TerrainLodWaterCoverage(e.Mesh, world!, e.Position, e.Scale, terrain.Heights, lodWater);
+            if (!cover.Covered)
+            {
+                if (cover.MissingQuad is { } quad) { unreadable++; missing.TryAdd((world!, cell.X, cell.Y), quad); }
+                else dry++;
+                continue;
+            }
+            float above = e.Position.Z - water;
+            if (MathF.Abs(above) <= WaterStandIns.SameSurface) { drops++; exact++; }
+            else if (above <= WaterStandIns.LipAbove && above >= -WaterStandIns.SameSurface) { drops++; lip++; }
+            else { if (above > WaterStandIns.LipAbove) shelf++; else below++; continue; }
+            byCell[(world!, cell.X, cell.Y)] = byCell.GetValueOrDefault((world!, cell.X, cell.Y)) + 1;
+        }
+
+        Console.WriteLine();
+        Console.WriteLine("=== Pond-sheet rule on the installed AnvilLOD.dyn (read-only, nothing written) ===");
+        Console.WriteLine($"Grid objects:        {grid.Count:N0} drawn, in {worldspaces.Count} worldspace(s)");
+        Console.WriteLine($"Flat pond sheets:    {ponds:N0}");
+        Console.WriteLine($"Next generate drops: {drops:N0}" + (drops > 0 ? $"  (exact {exact:N0}, a lip above the water {lip:N0}) in {byCell.Count:N0} cells" : ""));
+        Console.WriteLine($"Kept:                {ponds - drops:N0}  (no cell water {noWater:N0}, wider than its cell {oversized:N0}, "
+                          + $"on a shelf more than {WaterStandIns.LipAbove:0} above {shelf:N0}, below the water {below:N0}, "
+                          + $"the LOD draws no water at that height {dry:N0}, a quad could not be read {unreadable:N0})");
+        foreach (var (cell, n) in byCell.OrderByDescending(kv => kv.Value).ThenBy(kv => kv.Key).Take(12))
+            Console.WriteLine($"  {cell.Ws,-22} {cell.X,5},{cell.Y,-5} {n,3}");
+        if (byCell.Count > 12) Console.WriteLine($"  ... {byCell.Count - 12:N0} more cells");
+        if (missing.Count == 0) Console.WriteLine("Missing terrain LOD quads: none");
+        else
+        {
+            var files = missing.Values.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
+            Console.WriteLine($"Missing terrain LOD quads: {missing.Count:N0} cells keep their sheet because nothing proves the water:");
+            foreach (var f in files.Take(8)) Console.WriteLine("  " + f);
+            if (files.Count > 8) Console.WriteLine($"  ... {files.Count - 8:N0} more files");
+            Console.WriteLine("WARNING: the asset index cannot see those quads. Check that the folder holding them (for example xLODGen's output) is enabled in this profile.");
+        }
+        if (ponds > 0 && drops == 0)
+            Console.WriteLine("WARNING: no sheet would be dropped at all. If the last generate dropped some, these assets are not the ones it read (see the missing quads above).");
+        return 0;
+    }
+
     private static int RunDynCheck(CliArgs a)
     {
         var dynOut = a.Get("dyndolod-output") ?? throw new CliArgException("dyncheck needs --dyndolod-output <folder> (the folder that holds skse\\plugins\\DynDOLOD_Data).");

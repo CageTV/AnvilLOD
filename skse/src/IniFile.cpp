@@ -75,9 +75,21 @@ namespace AnvilLOD::IniFile
 
 		std::error_code ec;
 		std::filesystem::create_directories(a_path.parent_path(), ec);
+		// The absolute path goes in the log: under a mod manager the same relative path can land somewhere unexpected, and a
+		// silent failed write used to look exactly like a successful one.
+		const auto where = std::filesystem::absolute(a_path, ec).lexically_normal().string();
 		std::ofstream out(a_path, std::ios::trunc | std::ios::binary);
-		if (!out) return false;
+		if (!out) {
+			logger::warn("settings: cannot open {} for writing ({}); nothing saved", where, ec.message());
+			return false;
+		}
 		for (const auto& l : lines) out << l << "\r\n";
-		return static_cast<bool>(out);
+		out.close();
+		if (!out) {
+			logger::warn("settings: writing {} failed; nothing saved", where);
+			return false;
+		}
+		logger::info("settings: [{}] saved to {} ({} lines)", std::string(a_section), where, lines.size());
+		return true;
 	}
 }

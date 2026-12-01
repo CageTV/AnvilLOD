@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Numerics;
 using AnvilLOD.Core.Occlusion;
 using AnvilLOD.Core.Pipeline;
 using AnvilLOD.Core.World;
@@ -48,6 +49,7 @@ public static class OcclusionStage
         var mod = new SkyrimMod(ModKey.FromNameAndExtension(FileName), SkyrimRelease.SkyrimSE) { IsSmallMaster = true };
         mod.ModHeader.Stats.NextFormID = 0x800;
         var boundsCache = new Dictionary<string, (float Radius, float Top)?>(StringComparer.OrdinalIgnoreCase);
+        var coverCache = new Dictionary<string, Vector3[]?>(StringComparer.OrdinalIgnoreCase);
         int worlds = 0, cellsTotal = 0, objectsTotal = 0, treesTotal = 0;
 
         foreach (var (ws, grid) in grids.OrderBy(g => g.Key, StringComparer.OrdinalIgnoreCase))
@@ -81,6 +83,10 @@ public static class OcclusionStage
                 float scale = r.Scale <= 0f ? 1f : r.Scale, radius = b.Value.Radius * scale;
                 float top = r.Position.Z + b.Value.Top * scale;
                 heights.RaiseTop(r.Position.X - radius, r.Position.Y - radius, r.Position.X + radius, r.Position.Y + radius, top);
+                // P3: the mesh itself as the blocker, not the rectangle above. Same height field, one more layer: each triangle of the LOD mesh is
+                // placed with the reference's own transform and drawn into Cover, so a tower blocks where the tower is and a wall stops being a slab.
+                if (settings.MeshCover)
+                    RasterizeCover(MeshTriangles(assets, mesh, coverCache), AnvilLOD.Meshes.Transforms.Reference(r.Position, r.RotationRadians, scale), heights);
                 owned.Add((r.Position.X, r.Position.Y, radius, top));
                 objects++;
             }
@@ -102,8 +108,7 @@ public static class OcclusionStage
             progress?.Report($"Occlusion {ws}: {todo.Count:N0} cells, {objects:N0} objects and {treeCount:N0} trees in the height grid ({heights.Width}x{heights.Height} samples)");
             var calc = new OcclusionCalculator(heights, grid.Settings.SwCellX, grid.Settings.SwCellY, settings);
             calc.AddOwnedTargets(owned);
-            int last = 0;
-            var data = calc.ComputeMany(todo, new Progress<int>(n => { if (n - last >= 2000) { last = n; progress?.Report($"Occlusion {ws}: {n:N0} of {todo.Count:N0} cells"); } }), ct);
+            var data = calc.ComputeMany(todo, new CellProgress($"Occlusion {ws}", todo.Count, progress), ct);
 
             int written = 0;
             foreach (var ctx in game.LoadOrder.PriorityOrder.Cell().WinningContextOverrides(game.LinkCache))
@@ -141,6 +146,81 @@ public static class OcclusionStage
             progress?.Report($"Occlusion: the cells' masters do not fit in one plugin (254 at most), so Mutagen split the output into "
                 + $"{files.Count} plugins: {string.Join(", ", files.Select(f => System.IO.Path.GetFileName(f)))}. All of them load last.");
         return new Result(path, worlds, cellsTotal, objectsTotal, treesTotal, sw.Elapsed, skipped, files);
+    }
+
+    /// <summary>How often the cell count is reported: every this many cells, or every this many milliseconds, whichever comes first.</summary>
+    private const int ReportEveryCells = 500;
+    private const int ReportEveryMs = 5000;
+
+    /// <summary>
+    /// The "N of M cells" line, reported on time as well as on count. On a full-size grid a cell costs CPU-seconds, so the old
+    /// every-2,000-cells line left the log (and the app's Log tab) silent for eight or ten minutes at a time and a healthy run looked hung.
+    /// This prints at least every <see cref="ReportEveryMs"/> whatever the cells cost, and calls through directly from the worker that finished
+    /// the cell instead of through <c>System.Progress</c>, which queues each report on the thread pool the parallel loop is already saturating.
+    /// </summary>
+    private sealed class CellProgress(string label, int total, IProgress<string>? sink) : IProgress<int>
+    {
+        private readonly object _lock = new();
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private int _last;
+
+        public void Report(int n)
+        {
+            lock (_lock)
+            {
+                if (n - _last < ReportEveryCells && _clock.ElapsedMilliseconds < ReportEveryMs) return;
+                _last = n;
+                _clock.Restart();
+                sink?.Report($"{label}: {n:N0} of {total:N0} cells");
+            }
+        }
+    }
+
+    /// <summary>The most triangles a mesh may have and still be rasterized into the cover layer. A mesh heavier than this is left out of Cover (its
+    /// footprint still raises Top, so targets and the MHDT do not change): the layer is sampled every 128 units, so a mesh of tens of thousands of
+    /// triangles buys nothing the field can show, and caching hundreds of them would cost more memory than the grid saves.</summary>
+    private const int MaxCoverTriangles = 20_000;
+
+    /// <summary>A LOD mesh's triangles in mesh space (three vertices per triangle), cached by path. Null when it cannot be read or is too heavy.</summary>
+    private static Vector3[]? MeshTriangles(IAssetSource assets, string path, Dictionary<string, Vector3[]?> cache)
+    {
+        if (cache.TryGetValue(path, out var known)) return known;
+        Vector3[]? result = null;
+        try
+        {
+            var rel = path.StartsWith("meshes\\", StringComparison.OrdinalIgnoreCase) ? path : "meshes\\" + path;
+            if (assets.TryOpen(rel, out var stream))
+            {
+                byte[] bytes;
+                using (stream) { using var ms = new MemoryStream(); stream.CopyTo(ms); bytes = ms.ToArray(); }
+                var mesh = AnvilLOD.Meshes.Nif.NifGeometryReader.Read(rel, bytes);
+                int count = 0;
+                foreach (var part in mesh.Parts) count += part.TriangleCount;
+                if (count is > 0 and <= MaxCoverTriangles)
+                {
+                    var tris = new List<Vector3>(count * 3);
+                    foreach (var part in mesh.Parts)
+                        for (int t = 0; t + 2 < part.Triangles.Length; t += 3)
+                        {
+                            tris.Add(part.Positions[part.Triangles[t]]);
+                            tris.Add(part.Positions[part.Triangles[t + 1]]);
+                            tris.Add(part.Positions[part.Triangles[t + 2]]);
+                        }
+                    result = tris.ToArray();
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IndexOutOfRangeException or ArgumentException or InvalidDataException or NotSupportedException or IOException) { }
+        cache[path] = result;
+        return result;
+    }
+
+    private static void RasterizeCover(Vector3[]? triangles, System.Numerics.Matrix4x4 transform, OcclusionGrid grid)
+    {
+        if (triangles is null) return;
+        for (int t = 0; t + 2 < triangles.Length; t += 3)
+            grid.RasterizeTriangle(System.Numerics.Vector3.Transform(triangles[t], transform),
+                System.Numerics.Vector3.Transform(triangles[t + 1], transform), System.Numerics.Vector3.Transform(triangles[t + 2], transform));
     }
 
     /// <summary>A LOD mesh's footprint radius and top (local units), cached by path. Null when it can't be read.</summary>

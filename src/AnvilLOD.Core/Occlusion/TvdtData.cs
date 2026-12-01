@@ -77,6 +77,21 @@ public sealed class TvdtData
         }
     }
 
+    /// <summary>
+    /// Sets every coarse node (levels 1 to <see cref="TopLevel"/>) visible, leaving the leaves alone. A zero at a coarse level switches off a whole patch of LOD
+    /// at once: a region of landscape vanishes and comes back as the camera moves. Since 0.2.87 the leaves carry all the culling and the quads are written
+    /// visible without anything computing them, which is the structure of every file before 0.2.81 and what the game accepted on 2026-11-30.
+    /// </summary>
+    public void ShowAllCoarse()
+    {
+        for (int level = 1; level <= TopLevel; level++)
+        {
+            int side = LeavesPerSide >> level;
+            for (int y = 0; y < side; y++)
+                for (int x = 0; x < side; x++) SetNode(level, x, y, true);
+        }
+    }
+
     /// <summary>Number of visible LOD4 blocks.</summary>
     public int VisibleLeaves()
     {

@@ -126,10 +126,16 @@ namespace AnvilLOD::Menu
 	namespace
 	{
 		std::string g_status;       // last save result, shown under the buttons
+		int g_statusPage = -1;      // which page produced it: the framework draws every page, so a shared string showed one page's "Saved." on another
+
+		void SetStatus(int a_page, const std::string& a_text) { g_status = a_text; g_statusPage = a_page; }
+		/// Shows the last result only on the page that produced it.
+		void ShowStatus(int a_page) { if (g_statusPage == a_page && !g_status.empty()) Smf::Text("%s", g_status.c_str()); }
 		std::string g_gameVersion;  // from SKSEPluginLoad
 
 		void __stdcall RenderLodDistances()
 		{
+			constexpr int Page = 1;
 			auto& lod = LodDistances::Get();
 			Smf::TextWrapped("LOD, fade and grass distances, applied to the game straight away. The LOD distances are the ones DynDOLOD's "
 							 "MCM changes; values saved in DynDOLOD's MCM file are read at startup, and saving here "
@@ -160,18 +166,19 @@ namespace AnvilLOD::Menu
 				Smf::TextDisabled("    %s", e.help);
 			}
 			Smf::Separator();
-			if (Smf::Button("Save to AnvilLOD.ini")) g_status = lod.SaveToIni() ? "Saved." : "Could not write AnvilLOD.ini (see AnvilLOD.log).";
+			if (Smf::Button("Save to AnvilLOD.ini")) SetStatus(1, lod.SaveToIni() ? "Saved." : "Could not write AnvilLOD.ini (see AnvilLOD.log).");
 			Smf::SameLine();
 			if (Smf::Button("Reload from files")) {
 				lod.Apply("menu reload");
-				g_status = "Reloaded.";
+				SetStatus(1, "Reloaded.");
 			}
-			if (!g_status.empty()) Smf::Text("%s", g_status.c_str());
+			ShowStatus(1);
 			Smf::TextDisabled("Block distances take effect as LOD blocks reload; moving a few cells or a load screen shows them fully.");
 		}
 
 		void __stdcall RenderDynamic()
 		{
+			constexpr int Page = 2;
 			auto& s = Settings::Get();
 			auto& c = Controller::Get();
 			Smf::TextWrapped("Dynamic LOD draws the LOD of references that quests switch on and off (Helgen Reborn's "
@@ -221,12 +228,13 @@ namespace AnvilLOD::Menu
 			if (Smf::SliderInt("Extra cells beyond the loaded ones", &extraCells, 0, 6)) s.parentCopyExtraCells = extraCells;
 			Smf::TextDisabled("    For testing: draw copies further out. If objects still vanish near the walls, raise it until they stay.");
 			Smf::Separator();
-			if (Smf::Button("Save to AnvilLOD.ini##dyn")) g_status = s.Save() ? "Saved." : "Could not write AnvilLOD.ini.";
-			if (!g_status.empty()) Smf::Text("%s", g_status.c_str());
+			if (Smf::Button("Save to AnvilLOD.ini##dyn")) SetStatus(2, s.Save() ? "Saved." : "Could not write AnvilLOD.ini.");
+			ShowStatus(2);
 		}
 
 		void __stdcall RenderGridObjects()
 		{
+			constexpr int Page = 3;
 			auto& s = Settings::Get();
 			auto& c = Controller::Get();
 			Smf::TextWrapped("Water planes, waterfalls, creeks, fires, windmills and ships: objects DynDOLOD's rules mark with a "
@@ -257,15 +265,16 @@ namespace AnvilLOD::Menu
 			Smf::Separator();
 			if (Smf::Button("Redraw now")) {
 				c.Refresh();
-				g_status = "Redrawing with the current settings.";
+				SetStatus(3, "Redrawing with the current settings.");
 			}
 			Smf::SameLine();
-			if (Smf::Button("Save to AnvilLOD.ini##grid")) g_status = s.Save() ? "Saved." : "Could not write AnvilLOD.ini.";
-			if (!g_status.empty()) Smf::Text("%s", g_status.c_str());
+			if (Smf::Button("Save to AnvilLOD.ini##grid")) SetStatus(3, s.Save() ? "Saved." : "Could not write AnvilLOD.ini.");
+			ShowStatus(3);
 		}
 
 		void __stdcall RenderQualityLayers()
 		{
+			constexpr int Page = 4;
 			auto& l = Layers::Get();
 			Smf::TextWrapped("Hide parts of the distant landscape to gain frame rate, per LOD level. These are layers AnvilLOD wrote into "
 							 "the LOD files when you generated. Hiding one saves drawing cost only: memory use and load times are set by what "
@@ -310,12 +319,13 @@ namespace AnvilLOD::Menu
 			Smf::TextDisabled("LOD32 has no layers: the game only draws it on the world map. What it holds is set when you generate "
 								  "(Map objects, Trees on the map), so it is not listed here even when it was generated.");
 			Smf::Separator();
-			if (Smf::Button("Save to AnvilLOD.ini##layers")) g_status = l.Save() ? "Saved." : "Could not write AnvilLOD.ini (see AnvilLOD.log).";
-			if (!g_status.empty()) Smf::Text("%s", g_status.c_str());
+			if (Smf::Button("Save to AnvilLOD.ini##layers")) SetStatus(4, l.Save() ? "Saved." : "Could not write AnvilLOD.ini (see AnvilLOD.log).");
+			ShowStatus(4);
 		}
 
 		void __stdcall RenderAdaptive()
 		{
+			constexpr int Page = 5;
 			auto& s = Settings::Get();
 			auto& a = Adaptive::Get();
 			Smf::TextWrapped("Adaptive quality lowers the distant landscape's cost by itself when the game runs below the frame rate you want, and raises it "
@@ -343,17 +353,18 @@ namespace AnvilLOD::Menu
 			}
 			if (Smf::Button("Back to Max now")) {
 				a.Reset();
-				g_status = "Layers back to Max.";
+				SetStatus(5, "Layers back to Max.");
 			}
 			Smf::SameLine();
-			if (Smf::Button("Save to AnvilLOD.ini##adaptive")) g_status = s.Save() ? "Saved." : "Could not write AnvilLOD.ini.";
-			if (!g_status.empty()) Smf::Text("%s", g_status.c_str());
+			if (Smf::Button("Save to AnvilLOD.ini##adaptive")) SetStatus(5, s.Save() ? "Saved." : "Could not write AnvilLOD.ini.");
+			ShowStatus(5);
 			Smf::TextDisabled("While it is on it takes over the layer checkboxes; turning it off puts them back to Max.");
 #endif
 		}
 
 		void __stdcall RenderAbout()
 		{
+			constexpr int Page = 6;
 			Smf::Text("AnvilLOD %s", ANVILLOD_VERSION_STRING);
 #if ANVILLOD_RUNTIME_LINE == 17
 			Smf::Text("Build: game versions newer than 1.6.1170 (Skyrim 1.7.x)");

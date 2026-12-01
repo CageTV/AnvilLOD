@@ -662,6 +662,7 @@ public static class ScanPipeline
             if (req.Scan.DynamicLod || req.Scan.GridObjects)
             {
                 IReadOnlyDictionary<string, string>? waterMap = null;
+                var drawn = dynamicList;
                 if (req.WaterStandIns && req.Scan.GridObjects)
                 {
                     var gridMeshes = dynamicList.Where(d => d.IsGridObject && !d.Glow)
@@ -672,9 +673,43 @@ public static class ScanPipeline
                     progress?.Report($"Water stand-ins: {standIns.Converted} stream/pond water meshes now draw as lit fake water"
                                      + (standIns.Converted > 0 ? $" ({string.Join(", ", standIns.Names.Select(Path.GetFileNameWithoutExtension).Take(8))}{(standIns.Names.Count > 8 ? ", ..." : "")})" : "")
                                      + $"; {standIns.NoWaterShader} matching meshes had no water shader, {standIns.Unreadable} could not be read.");
+                    // A flat pond sheet on water the cell already draws is left out of AnvilLOD.dyn entirely: at the cell's own height it sat
+                    // invisibly under the terrain LOD's water, and a few samples above it it read as a flat shelf over that water (the Solitude
+                    // panels, 2026-12-01). Streams, creeks and pools on a real shelf are untouched - see WaterStandIns.TerrainLodWaterCovers.
+                    if (terrain is not null)
+                    {
+                        // The terrain LOD itself decides, at every level xLODGen wrote: a cell whose quad draws no water at that height keeps its
+                        // sheet (no hole at distance), and so does one whose quads could not be read - that is reported, not hidden.
+                        var lodWater = new TerrainLodWater(assets);
+                        var kept = new List<DynamicLodReference>(dynamicList.Count);
+                        var quadless = new Dictionary<(string Ws, int X, int Y), string>();
+                        foreach (var d in dynamicList)
+                        {
+                            if (!d.IsGridObject || d.Glow) { kept.Add(d); continue; }
+                            var covers = WaterStandIns.TerrainLodWaterCoverage(d, terrain.Heights, lodWater);
+                            if (covers.Covered) continue;
+                            if (covers.MissingQuad is { } missing)
+                            {
+                                var cell = CellCoord.FromWorld(d.Ref.Position.X, d.Ref.Position.Y);
+                                quadless.TryAdd((d.Ref.Worldspace.ToLowerInvariant(), cell.X, cell.Y), missing);
+                            }
+                            kept.Add(d);
+                        }
+                        if (quadless.Count > 0)
+                        {
+                            var files = quadless.Values.Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.Ordinal).ToList();
+                            progress?.Report($"Water stand-ins: {quadless.Count:N0} cells have no terrain LOD quad, so their pond sheets stay and the rule cannot drop them"
+                                             + $" ({string.Join(", ", files.Take(3))}{(files.Count > 3 ? $", and {files.Count - 3:N0} more" : "")})");
+                        }
+                        if (kept.Count != dynamicList.Count)
+                        {
+                            drawn = kept;
+                            progress?.Report($"Water stand-ins: {dynamicList.Count - kept.Count:N0} flat pond sheets not drawn - the cell already draws water at that height");
+                        }
+                    }
                 }
-                int n = DynamicLodWriter.Write(output, dynamicList, waterMap);
-                int g = dynamicList.Count(d => d.IsGridObject);
+                int n = DynamicLodWriter.Write(output, drawn, waterMap);
+                int g = drawn.Count(d => d.IsGridObject);
                 progress?.Report($"Dynamic LOD: {n - g:N0} switchable references and {g:N0} grid objects written to {DynamicLodWriter.RelativePath} for the AnvilLOD SKSE plugin");
             }
             else

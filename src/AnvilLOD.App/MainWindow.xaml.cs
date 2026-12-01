@@ -483,7 +483,7 @@ public partial class MainWindow : Window
             SkseDll: (AnvilLOD.Plugins.SkseDllChoice)Math.Clamp(_settings.SkseDll, 0, 4),
             Preset: _settings.Preset switch { "Low" => AnvilLOD.Core.Lod.LodPreset.Low, "Medium" => AnvilLOD.Core.Lod.LodPreset.Medium, _ => AnvilLOD.Core.Lod.LodPreset.High },
             Occlusion: _settings.OcclusionTool == 2 && (occlusionOnly || (generate && _settings.OccAfterGenerate))
-                ? new AnvilLOD.Core.Occlusion.OcclusionSettings(Clearance: _settings.OccClearance, ParentClearance: _settings.OccClearance) : null,
+                ? new AnvilLOD.Core.Occlusion.OcclusionSettings(Clearance: _settings.OccClearance) : null,
             OcclusionFolder: _settings.OutputFolder);
 
         SetBusy(true);

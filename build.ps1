@@ -27,7 +27,9 @@ $cli = Join-Path $PSScriptRoot "src\AnvilLOD.Cli\bin\x64\Release\net10.0"
 
 New-Item -ItemType Directory -Force -Path $Dest | Out-Null
 Copy-Item "$app\*" $Dest -Recurse -Force
-Copy-Item "$cli\*" $Dest -Recurse -Force
+# The CLI writes its --report to AnvilLOD.scan.json next to the exe by default, so a report from whatever list was scanned locally
+# can be sitting in bin\: it describes that list (a 668-plugin one from 2026-11-30 02:33 was shipped into a modlist once), so never copy it.
+Copy-Item "$cli\*" $Dest -Recurse -Force -Exclude "AnvilLOD.scan.json"
 
 # Bundle the SKSE plugin builds, so Generate can put the right AnvilLOD.dll into the LOD output
 # (build them first with skse\build.ps1 -Line all; line 1 = SE 1.5.97 - AE 1.6.1170, line 17 = newer, vr = Skyrim VR 1.4.15).

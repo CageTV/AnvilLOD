@@ -174,7 +174,7 @@ public sealed class AssetIndex : IAssetSource
     public bool TryOpen(string dataRelativePath, out Stream stream)
     {
         var key = GamePath.Normalize(dataRelativePath);
-        if (Loose(key) is { } fi)
+        if (Loose(key) is { Exists: true } fi)
         {
             stream = fi.OpenRead();
             return true;
@@ -202,7 +202,9 @@ public sealed class AssetIndex : IAssetSource
     public string? Fingerprint(string dataRelativePath)
     {
         var key = GamePath.Normalize(dataRelativePath);
-        if (Loose(key) is { } fi) return ContentHashes is null ? $"L:{fi.Length}:{fi.LastWriteTimeUtc.Ticks}" : $"C:{fi.Length}:{ContentHashes.HashOf(fi)}";
+        // Exists, not just present: a mod manager reinstalling a mod removes files while the run is going, and the loose resolver caches the
+        // FileInfo it saw. Reading Length of a file that is gone threw FileNotFoundException and took the whole run down with it.
+        if (Loose(key) is { Exists: true } fi) return ContentHashes is null ? $"L:{fi.Length}:{fi.LastWriteTimeUtc.Ticks}" : $"C:{fi.Length}:{ContentHashes.HashOf(fi)}";
         if (_archived.TryGetValue(key, out var e)) return $"A:{e.ArchiveName}:{e.File.Size}";
         if (Fallback(key) is { } fb) return ContentHashes is null ? $"F:{fb.Length}:{fb.LastWriteTimeUtc.Ticks}" : $"C:{fb.Length}:{ContentHashes.HashOf(fb)}";
         return null;
