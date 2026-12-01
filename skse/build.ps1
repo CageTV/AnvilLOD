@@ -25,6 +25,17 @@ param(
 $ErrorActionPreference = "Continue"
 Set-Location $PSScriptRoot
 
+$version = (Get-Content (Join-Path $PSScriptRoot "..\VERSION") -Raw).Trim()
+if (-not $version) { throw "The VERSION file is empty" }
+
+# CMake bakes VERSION into ANVILLOD_VERSION_STRING (the MCM's About page prints it), so a DLL that does not contain the
+# string was not built from this source tree: refuse it rather than deploy it and report the version of an older build.
+function Test-DllVersion([string]$Path, [string]$Version) {
+    if (-not (Test-Path $Path)) { return $false }
+    $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($Path))
+    return $text.Contains($Version)
+}
+
 # Use the vcpkg we install with. A VCPKG_ROOT left over from another setup is only kept if it has the toolchain.
 $bundledRoot = Split-Path $Vcpkg
 if (-not $env:VCPKG_ROOT -or -not (Test-Path (Join-Path $env:VCPKG_ROOT "scripts\buildsystems\vcpkg.cmake"))) {
@@ -117,6 +128,9 @@ function Build-Line([string]$which) {
 
     $dll = Join-Path $PSScriptRoot "$buildDir\Release\AnvilLOD.dll"
     Remove-BuildPaths $dll
+    if (-not (Test-DllVersion $dll $version)) {
+        throw "$dll does not contain ${version}: CMake did not pick up the VERSION file (ANVILLOD_VERSION_STRING), so the plugin would report an old version. Check the build output above."
+    }
     $pdb = [IO.Path]::ChangeExtension($dll, ".pdb")
     $distDir = Join-Path $PSScriptRoot "$dist\SKSE\Plugins"
     New-Item -ItemType Directory -Force -Path $distDir | Out-Null

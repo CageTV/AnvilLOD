@@ -7,7 +7,7 @@
 #   .\package.ps1                  build everything, then package
 #   .\package.ps1 -SkipBuild       package what's already in dist\ and skse\dist\
 
-param([switch]$SkipBuild)
+param([switch]$SkipBuild, [string]$InstallMod)
 
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
@@ -15,6 +15,14 @@ Set-Location $PSScriptRoot
 $version = (Get-Content (Join-Path $PSScriptRoot "VERSION") -Raw).Trim()
 if (-not $version) { throw "The VERSION file is empty" }
 Write-Host "AnvilLOD $version" -ForegroundColor Cyan
+
+# The plugin carries the version it was built from: CMake bakes VERSION into ANVILLOD_VERSION_STRING and the MCM's About page
+# prints it. So the DLL's own bytes say what the game will show - 0.2.97 shipped while the deployed plugin was still 0.2.89.
+function Test-DllVersion([string]$Path, [string]$Version) {
+    if (-not (Test-Path $Path)) { return $false }
+    $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($Path))
+    return $text.Contains($Version)
+}
 
 $toolDist = Join-Path $PSScriptRoot "dist\tool"
 if (-not $SkipBuild) {
@@ -74,3 +82,32 @@ $fomodZip = Join-Path $release "AnvilLOD SKSE Plugin-$version.zip"
 New-Zip $stage $fomodZip
 Remove-Item -Recurse -Force $stage
 Write-Host "SKSE:  $fomodZip" -ForegroundColor Green
+
+# 3) Refresh the installed plugin builds. The tool runs from the mod folder and Generate installs the matching build from
+#    SKSE\<line> next to its exe, so a package that does not update those leaves the game on the old plugin forever.
+#    -InstallMod wins over packaging\install.local.txt (machine-specific, gitignored).
+if (-not $InstallMod) {
+    # A plain text file, one path per line, so no JSON escaping of Windows paths is needed (C:\\Modlists\\…).
+    $cfg = Join-Path $PSScriptRoot "packaging\install.local.txt"
+    if (Test-Path $cfg) { $InstallMod = ((Get-Content $cfg) | Where-Object { $_.Trim() } | Select-Object -First 1) }
+}
+if ($InstallMod) {
+    if (-not (Test-Path $InstallMod)) { throw "The installed mod folder was not found: $InstallMod" }
+    Write-Host "Refreshing the installed SKSE plugin builds" -ForegroundColor Cyan
+    foreach ($line in "1.5.97-1.6.1170", "1.7.x", "1.4.15-VR") {
+        $src = Join-Path $PSScriptRoot "skse\dist\$line\SKSE\Plugins\AnvilLOD.dll"
+        if (-not (Test-Path $src)) { throw "Missing $src - build it with skse\build.ps1 -Line all" }
+        if (-not (Test-DllVersion $src $version)) {
+            throw "$src does not carry ${version}: the SKSE build is stale. Run skse\build.ps1 -Line all, then package again."
+        }
+        $dstDir = Join-Path $InstallMod "SKSE\$line"
+        New-Item -ItemType Directory -Force -Path $dstDir | Out-Null
+        Copy-Item $src $dstDir -Force
+        $pdb = [IO.Path]::ChangeExtension($src, ".pdb")
+        if (Test-Path $pdb) { Copy-Item $pdb $dstDir -Force }
+        if (-not (Test-DllVersion (Join-Path $dstDir "AnvilLOD.dll") $version)) { throw "The copy in $dstDir does not carry $version - the file may be locked by a running tool." }
+        Write-Host "  $line -> $dstDir" -ForegroundColor Green
+    }
+} else {
+    Write-Host "No installed mod folder (packaging\install.local.txt or -InstallMod): the installed SKSE builds were NOT refreshed." -ForegroundColor Yellow
+}

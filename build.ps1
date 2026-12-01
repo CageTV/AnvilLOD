@@ -15,6 +15,8 @@ param(
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 
+$version = (Get-Content (Join-Path $PSScriptRoot "VERSION") -Raw).Trim()
+
 Write-Host "Building AnvilLOD (Release)..." -ForegroundColor Cyan
 dotnet build AnvilLOD.sln -c Release
 if ($LASTEXITCODE -ne 0) {
@@ -37,6 +39,13 @@ foreach ($line in @("1.5.97-1.6.1170", "1.7.x", "1.4.15-VR")) {
     $dll = Join-Path $PSScriptRoot "skse\dist\$line\SKSE\Plugins\AnvilLOD.dll"
     $to = Join-Path $Dest "SKSE\$line"
     if (Test-Path $dll) {
+        # The plugin in skse\dist is only as new as the last skse\build.ps1 run, so bundling it blind ships an old version
+        # (0.2.97 was deployed to the game with a 0.2.89 plugin this way, 2026-12-01). The DLL carries its version in its bytes.
+        $text = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($dll))
+        if (-not $text.Contains($version)) {
+            Write-Host "skse\dist\$line\AnvilLOD.dll does not contain ${version}: it would put an old plugin in the game. Run skse\build.ps1 -Line all first." -ForegroundColor Red
+            exit 1
+        }
         New-Item -ItemType Directory -Force -Path $to | Out-Null
         Copy-Item $dll $to -Force
         Write-Host "Bundled SKSE plugin ($line), built $((Get-Item $dll).LastWriteTime)"
