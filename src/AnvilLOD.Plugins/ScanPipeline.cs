@@ -724,6 +724,10 @@ public static class ScanPipeline
                 var dyn = BuildManifest.FullPath(output, DynamicLodWriter.RelativePath);
                 if (File.Exists(dyn)) File.Delete(dyn);
             }
+            // Which water the distance is drawn with, against the water the loaded cells name: one line per worldspace the run generated.
+            // A seam at a shore is otherwise indistinguishable from a LOD fault - the LOD's water is one record for the whole worldspace,
+            // so where a cell names another one, no LOD change can close the difference (see LodWaterReport).
+            foreach (var water in LodWaterReport.Run(game, scan.Grids.Keys, ct)) progress?.Report(water);
             var parentCopies = scan.ParentCopies;
             if (req.Scan.ParentCopies && grass is not null && scan.ParentCopyStats?.Regions is { Count: > 0 } copyRegions)
             {

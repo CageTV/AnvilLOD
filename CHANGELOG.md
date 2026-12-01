@@ -1,5 +1,24 @@
 # Changelog
 
+## 0.2.99 (2026-12-01)
+
+### New log line: which water the distance is drawn with
+
+- The generate now prints one `Water:` line per worldspace it built LOD for: the water the LOD uses (`WRLD` NAM3), the worldspace's own water (NAM2), and the water the exterior cells name (`CELL` XCWT), with how many cells use one the LOD cannot show.
+- It exists because Skyrim draws every bit of water beyond the loaded cells with the single worldspace LOD water type, so where a cell names another water - the mouth of Solitude, where `RiverWaterFlow` meets the ocean's `DefaultWater` - the boundary is a boundary between two water records and no LOD change can close it. The line says so in the log instead of leaving a seam to be diagnosed from a screenshot.
+- 7 new tests for the line (wording, the counts it names, more types than it lists, no LOD water type, no water at all, and a LOD water type that differs from the worldspace's water). 515/515 pass.
+
+## 0.2.98 (2026-12-01)
+
+### Animated Ships
+
+- AnvilLOD's own ship rules are now added before a custom rules file, so the Animated Ships option decides whether ships get LOD instead of a rules file that inlines DynDOLOD's no-LOD ship lines. A custom mesh rule can no longer take the animated ships over; a FormID rule still can.
+- A ship that is left out is logged with the rule that won it, its file and how many references it covers, instead of a guess.
+
+### Reliability
+
+- `build.ps1` and `package.ps1` check every `skse\dist` DLL's version before they build or write a zip, so a stale SKSE DLL cannot be packaged into a release. `packaging\test-version-guards.ps1` proves both refusals.
+
 ## 0.2.97 (2026-12-01)
 
 Everything since 0.2.80: the occlusion rework, the pond-sheet rule and a new command, plus two small fixes in the SKSE plugin.
