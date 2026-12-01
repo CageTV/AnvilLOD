@@ -83,7 +83,8 @@ public enum LodPreset { Low, Medium, High }
 /// <param name="Candles">Also load the Candles rules (<c>DynDOLOD_SSE_candles_all/_low/_medium/_high.ini</c>): candle, lantern and sconce lights get Far LOD.</param>
 /// <param name="FxGlow">Also load the FXGlow rules (<c>DynDOLOD_SSE_fxglow_low/_medium/_high.ini</c>): the glow cards of fires and lights get Far LOD.</param>
 /// <param name="CustomFile">A rule file of the user's own (a DynDOLOD rule file, or one saved by AnvilLOD's rule editor). Its rules come
-/// before every other rule, so they win; its catch-all rule (mask <c>\</c>) replaces the preset's. Null: only DynDOLOD's own files.</param>
+/// before every other rule except the Animated Ships one (<see cref="AnimatedShips"/>), so they win; its catch-all rule (mask <c>\</c>) replaces the preset's.
+/// Null: only DynDOLOD's own files.</param>
 public sealed record LodRuleOptions(bool Candles = false, bool FxGlow = false, string? CustomFile = null, bool AnimatedShips = false);
 
 /// <summary>
@@ -191,7 +192,17 @@ public sealed class LodRules
 
         var rules = new LodRules();
         var files = new List<string>();
-        // The user's own file first: the first matching rule wins, so their rules override everything below.
+        // Animated Ships first: its sailing ships ("Distant" models) are drawn beyond the loaded cells as real references. DynDOLOD's own
+        // rule for the mod leaves them out of LOD, and a custom file that inlines DynDOLOD's rules (its aggregated default preset does)
+        // carries that same line - so this has to come before the user's own file too, or whichever file mentions the models first decides
+        // and the checkbox quietly does nothing (0.2.97 found no sailing ships in Tabula for exactly that reason). The option is the switch.
+        if (options.AnimatedShips)
+        {
+            const string animatedName = "AnvilLOD: Animated Ships";
+            rules.AddFile(animatedName, AnimatedShipsRules);
+            files.Add(animatedName);
+        }
+        // Then the user's own file: the first matching rule wins, so their rules override everything below it.
         if (!string.IsNullOrWhiteSpace(options.CustomFile))
         {
             if (!File.Exists(options.CustomFile)) throw new FileNotFoundException("The custom LOD rules file does not exist.", options.CustomFile);
@@ -199,18 +210,13 @@ public sealed class LodRules
             rules.AddFile(name, File.ReadAllText(options.CustomFile));
             files.Add(name);
         }
-        // Animated Ships: its sailing ships ("Distant" models) are drawn beyond the loaded cells as real references. DynDOLOD's own rule for the
-        // mod leaves them out of LOD, so this comes before it (but after the user's own file).
-        if (options.AnimatedShips)
-        {
-            const string animatedName = "AnvilLOD: Animated Ships";
-            rules.AddFile(animatedName, AnimatedShipsRules);
-            files.Add(animatedName);
-        }
         foreach (var f in ordered) { rules.AddFile(f, available[f](), pluginOf.GetValueOrDefault(f)); files.Add(f); }
         rules.Files = files;
         return rules;
     }
+
+    /// <summary>The folder the Animated Ships rule covers (must match <see cref="AnimatedShipsRules"/>); the log names it when a ship is left out.</summary>
+    public const string AnimatedShipFolder = "vicn\\animatedship\\distant\\";
 
     /// <summary>Animated Ships (Vicn): the sailing ships under ...\animatedship\distant\ are Far LOD grid objects; the mod's own LOD stand-ins under ...\distant\lod\ stay out.</summary>
     public const string AnimatedShipsRules =

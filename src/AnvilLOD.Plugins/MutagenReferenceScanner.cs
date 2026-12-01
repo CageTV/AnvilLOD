@@ -292,6 +292,8 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
         var gridObjects = new List<DynamicLodReference>();
         var glowWindows = new List<DynamicLodReference>();
         var gridMeshes = new ConcurrentDictionary<(FormKey, DynamicGrid), string?>();
+        // Animated Ships models a rule keeps out of the grid objects, by winning rule: the pipeline logs them by name.
+        var leftOutShips = new ConcurrentDictionary<(string Model, string File, string Mask, DynamicGrid Grid, bool StaticLod), long>();
         var initiallyDisabled = new HashSet<LodReference>(ReferenceEqualityComparer.Instance);
         var trees = new List<TreeReference>(capacity: 200_000);
         var treeParentOf = new Dictionary<TreeReference, FormKey>(ReferenceEqualityComparer.Instance);
@@ -580,6 +582,12 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
                     : resolved.GetOrAdd(baseKey.Value, _ => resolver.Resolve(null, info.FormIdKey, info.ModelPath, info.Mnam));
                 // DynDOLOD grid objects (all LOD columns empty, a Grid set): water planes, waterfalls, fires, windmills,
                 // ships. No static LOD; the SKSE plugin draws them beyond the loaded cells, with their animations.
+                // Asked for Animated Ships, but the winning rule does not make this ship a grid object: remember which rule that was.
+                // (A FormID rule is checked before every mesh mask, so one for a ship base still overrides AnvilLOD's ship rule.)
+                if (options.AnimatedShips && copy is null && NativeGridObjects.IsAnimatedShip(info.ModelPath.ToLowerInvariant())
+                    && !(options.GridObjects && res.Rule.IsGridObject))
+                    leftOutShips.AddOrUpdate((info.ModelPath, res.Rule.SourceFile, res.Rule.Mask, res.Rule.Grid, res.Meshes.HasAny), 1, (_, n) => n + 1);
+
                 string? gridMesh = null;
                 if (!res.Meshes.HasAny)
                 {
@@ -826,7 +834,9 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
             options.ParentCopies ? new ParentCopyStats(parentCopiesByChild, pcInRegion, pcNoLod, pcSwitchable, pcIgnored, pcNavmesh, parentCopyRegions, parentCellWater) : null,
             missingByWorld.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase),
             missingByWorldType.ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase),
-            tooSmallTrees.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase));
+            tooSmallTrees.Keys.ToHashSet(StringComparer.OrdinalIgnoreCase),
+            leftOutShips.IsEmpty ? null : leftOutShips.Select(kv => new LeftOutShip(kv.Key.Model, kv.Key.File, kv.Key.Mask, kv.Key.Grid, kv.Key.StaticLod, kv.Value))
+                .OrderByDescending(s => s.Placements).ThenBy(s => s.Model, StringComparer.OrdinalIgnoreCase).ToList());
     }
 
     /// <summary>Initial enable state of references, following enable-parent chains.</summary>

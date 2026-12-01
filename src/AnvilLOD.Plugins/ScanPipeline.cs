@@ -283,7 +283,7 @@ public static class ScanPipeline
             progress?.Report("Parent > Child copies need DynDOLOD's Configs folder (set the DynDOLOD install folder); none written.");
         var scanner = new MutagenReferenceScanner(game, assets, resolver, childCopies);
         // The PBR option also picks the PBR-patched waterfall models (Community Shaders only), when the load order has them.
-        var scan = scanner.Scan(req.Scan with { PbrWaterfalls = req.PbrLod }, progress, ct);
+        var scan = scanner.Scan(req.Scan with { PbrWaterfalls = req.PbrLod, AnimatedShips = animatedShips }, progress, ct);
         if (scan.Grids.Count == 0)
             Warn(req.Scan.Worldspaces is { Count: > 0 } ws
                 ? $"None of the requested worldspaces ({string.Join(", ", ws)}) has a LODSettings\\<name>.lod file in loose files or BSAs."
@@ -652,8 +652,15 @@ public static class ScanPipeline
             {
                 var sailing = natives.Where(p => NativeGridObjects.IsAnimatedShip(p.Model.ToLowerInvariant())).ToList();
                 progress?.Report(sailing.Count > 0
-                    ? $"Animated Ships: {sailing.Count:N0} sailing ship references ({sailing.Select(p => p.Model).Distinct(StringComparer.OrdinalIgnoreCase).Count()} models) are real references in AnvilLOD.esp; the SKSE plugin enables them with the mod's own schedule"
-                    : "Animated Ships is in the load order, but none of its sailing ships were found to draw (is the plugin active?)");
+                    ? $"Animated Ships: {sailing.Count:N0} sailing ship references ({sailing.Select(p => p.Model).Distinct(StringComparer.OrdinalIgnoreCase).Count()} models) are real references in AnvilLOD.esp; the SKSE plugin enables them with the mod's own schedule. The rule \"{LodRules.AnimatedShipFolder}\" (AnvilLOD, ahead of the custom rules file) won."
+                    : $"Animated Ships: none of the mod's sailing ships was turned into a grid object, so no rule matched {LodRules.AnimatedShipFolder} - the option is on, so either nothing places those models or a rule ahead of AnvilLOD's decides (see below).");
+                // Which rule won for a ship that was left out: a FormID rule is checked before every mesh mask, so it can still beat the
+                // ship rule even now that the custom file comes after it. Naming the file and line is what makes this fixable.
+                foreach (var miss in scan.LeftOutShips ?? [])
+                    progress?.Report($"Animated Ships left out: {miss.Model} ({miss.Placements:N0} reference(s)) - the rule \"{miss.RuleMask}\" from {miss.RuleFile} wins and gives it "
+                                     + (miss.StaticLod ? "static LOD instead" : "no LOD at all")
+                                     + (miss.Grid == DynamicGrid.None ? "" : $" (grid {miss.Grid})")
+                                     + ". Remove that rule (or point it at a different plugin) to let Animated Ships draw the ship.");
             }
             var nativeSources = natives.Select(p => p.Source).ToHashSet();
             // Left out of AnvilLOD.dyn entirely: the engine draws the real references in the walled cities too (tested at Whiterun: they are

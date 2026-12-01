@@ -34,7 +34,8 @@ public sealed record ScanOptions(
     bool ParentCopies = false,                         // DynDOLOD's Parent > Child copies around walled cities, drawn by the SKSE plugin
     bool GlowWindows = false,                          // DynDOLOD's window glow meshes (<model>glow_lod_N.nif), drawn by the SKSE plugin and lit at night
     bool PbrWaterfalls = false,                        // a waterfall whose full model is PBR-patched (textures\pbr\...) is drawn with that model instead of the plain LOD one
-    bool RenderTreeBillboards = false);                // trees without a TexGen billboard get one drawn from their model (TexGen not needed for them); TexGen-skipped small plants stay out
+    bool RenderTreeBillboards = false,                 // trees without a TexGen billboard get one drawn from their model (TexGen not needed for them); TexGen-skipped small plants stay out
+    bool AnimatedShips = false);                       // Animated Ships' sailing ships were asked for: a ship model a rule keeps out of the grid objects is recorded with that rule (ScanResult.LeftOutShips), so the log can name it
 
 public sealed record ScanResult(
     IReadOnlyDictionary<string, LodGrid> Grids,
@@ -48,7 +49,8 @@ public sealed record ScanResult(
     ParentCopyStats? ParentCopyStats = null,
     IReadOnlyDictionary<string, long>? MissingBillboardsByWorld = null,   // worldspace -> placed trees that have no billboard
     IReadOnlyDictionary<string, long>? MissingBillboardsByWorldType = null,
-    IReadOnlySet<string>? TooSmallTreeKeys = null);   // "plugin;formid" of tree types the billboard renderer left out as too small (same key form as TexGen's lists)   // "worldspace|plugin\model_formid" -> placed count
+    IReadOnlySet<string>? TooSmallTreeKeys = null,   // "plugin;formid" of tree types the billboard renderer left out as too small (same key form as TexGen's lists)   // "worldspace|plugin\model_formid" -> placed count
+    IReadOnlyList<LeftOutShip>? LeftOutShips = null);  // Animated Ships models a rule kept out of the grid objects, with the rule that won (only filled in when the option is on)
 
 public sealed record ScanStats(
     int PluginsInLoadOrder,
@@ -74,6 +76,12 @@ public interface IAtlasBuilder
 public sealed record AtlasResult(string AtlasDiffusePath, string? AtlasNormalPath, IReadOnlyDictionary<string, AtlasRect> Placements);
 
 public readonly record struct AtlasRect(float U0, float V0, float U1, float V1);
+
+/// <summary>
+/// A model Animated Ships would draw beyond the loaded cells, but a rule kept it out of the grid objects: the rule that won, what it
+/// decided, and how many references place that model. Whoever reads the log then knows which line to change instead of guessing.
+/// </summary>
+public sealed record LeftOutShip(string Model, string RuleFile, string RuleMask, DynamicGrid Grid, bool StaticLod, long Placements);
 
 /// <summary>
 /// A reference whose enable state can change while the game runs (quest-built or -destroyed places such as

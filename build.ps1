@@ -17,6 +17,20 @@ Set-Location $PSScriptRoot
 
 $version = (Get-Content (Join-Path $PSScriptRoot "VERSION") -Raw).Trim()
 
+# The plugin in skse\dist is only as new as the last skse\build.ps1 run, and bundling it blind ships an old DLL (0.2.97 was deployed to the
+# game with a 0.2.89 plugin this way, 2026-12-01). The DLL carries its version in its bytes, so every line is checked BEFORE the build: a
+# stale copy refuses in a second instead of after minutes of compiling, and nothing is copied anywhere first.
+$skseLines = @("1.5.97-1.6.1170", "1.7.x", "1.4.15-VR")
+foreach ($line in $skseLines) {
+    $checkedDll = Join-Path $PSScriptRoot "skse\dist\$line\SKSE\Plugins\AnvilLOD.dll"
+    if (-not (Test-Path $checkedDll)) { continue }
+    $bytes = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($checkedDll))
+    if (-not $bytes.Contains($version)) {
+        Write-Host "skse\dist\$line\AnvilLOD.dll does not contain ${version}: it would put an old plugin in the game. Run skse\build.ps1 -Line all first." -ForegroundColor Red
+        exit 1
+    }
+}
+
 Write-Host "Building AnvilLOD (Release)..." -ForegroundColor Cyan
 dotnet build AnvilLOD.sln -c Release
 if ($LASTEXITCODE -ne 0) {

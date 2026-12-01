@@ -24,6 +24,16 @@ function Test-DllVersion([string]$Path, [string]$Version) {
     return $text.Contains($Version)
 }
 
+# Refuse before anything is written: a stale skse\dist copy would otherwise go into the FOMOD zip first and only then be noticed.
+$skseLines = @("1.5.97-1.6.1170", "1.7.x", "1.4.15-VR")
+foreach ($line in $skseLines) {
+    $checkedDll = Join-Path $PSScriptRoot "skse\dist\$line\SKSE\Plugins\AnvilLOD.dll"
+    if (-not (Test-Path $checkedDll)) { throw "Missing $checkedDll - build it with skse\build.ps1 -Line all" }
+    if (-not (Test-DllVersion $checkedDll $version)) {
+        throw "$checkedDll does not carry ${version}: the SKSE build is stale. Run skse\build.ps1 -Line all, then package again."
+    }
+}
+
 $toolDist = Join-Path $PSScriptRoot "dist\tool"
 if (-not $SkipBuild) {
     # SKSE first: the tool build bundles all three DLLs (tool\SKSE\<line>) so Generate can install the right one.
