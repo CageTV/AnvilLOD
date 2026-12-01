@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.0 (2026-12-01)
+
+### New read-only command: our occlusion against DynDOLOD's, cell by cell
+
+- `AnvilLOD compare-occlusion --ours <Occlusion.esp> --theirs <Occlusion.esp> [--csv <file>] [--mo2 <instance> | --data <path>]` decodes one TVDT per CELL from both plugins and reports the cells only one of them writes, the visible LOD4 blocks and the quads of every level (means over the cells both write), the cells where each hides more, the 6 lead bits and a per-worldspace table. A CELL record does not name its worldspace, so the load order does (a grid position in two worldspaces is two cells); the command writes nothing and needs no generate.
+- `--csv` writes one line per cell (`worldspace,x,y,verdict,ours_0`..`ours_6`,`theirs_0`..`theirs_6`,`ours_lead`,`theirs_lead`), so the diff stays checkable after the printout scrolls away.
+- The first run on the H: list (120,789 cells in 65 worldspaces): ours 57,588 cells against 15,692, both 14,946 (ours only 42,642, theirs only 746). Ours shows 1,596.8 LOD4 blocks per cell (61.0% hidden), theirs 488.1 (88.1%): theirs hides more in 14,910 cells, ours in 36. Levels 3-6 are visible in every cell of ours (100.0%), against their 8.7-14.8% - P0's unclaimed win, now measured against their file instead of argued from the source.
+- 9 tests for the comparison model (cells on one side, sums, means, per-level quads, lead bits, worldspaces); 524/524 pass.
+- Not deployed: 0.2.99 is what the load order runs (deployed before this change); the rig ships with 0.3.0.
+
 ## 0.2.99 (2026-12-01)
 
 ### New log line: which water the distance is drawn with

@@ -1,7 +1,12 @@
 using System.Diagnostics;
+using AnvilLOD.Core.Occlusion;
 using AnvilLOD.Core.Pipeline;
 using AnvilLOD.Core.World;
 using AnvilLOD.Plugins;
+using Mutagen.Bethesda;
+using Mutagen.Bethesda.Plugins;
+using Mutagen.Bethesda.Plugins.Cache;
+using Mutagen.Bethesda.Skyrim;
 
 namespace AnvilLOD.Cli;
 
@@ -22,6 +27,13 @@ public static class Program
                                          leave out, which cells keep theirs (and why), and any terrain LOD quad it could not read.
                                          Writes nothing and needs no generate. --dyn defaults to the --output folder's
                                          SKSE\Plugins\AnvilLOD\AnvilLOD.dyn.
+          AnvilLOD compare-occlusion --ours <Occlusion.esp> --theirs <Occlusion.esp> [--csv <file>] [--mo2 <instance> | --data <path>]
+                                         Read-only: decodes both plugins' occlusion data (TVDT, 684 bytes per CELL) and reports,
+                                         cell by cell, the visible LOD4 blocks and the quads of every level each side shows, the
+                                         cells only one of them writes, the cells where each hides more and the 6 lead bits, plus a
+                                         per-worldspace table. A CELL record does not name its worldspace, so the load order does:
+                                         this needs the same source as check-water. Writes nothing and needs no generate.
+                                         --ours is AnvilLOD's plugin, --theirs the other tool's; --csv writes one line per cell.
           AnvilLOD stale --baseline <file> --snapshot|--check|--refresh [scan options]
                                          Read-only staleness report for LOD another tool made (DynDOLOD, xLODGen).
                                          --snapshot right after that tool finished records what every object-LOD block
@@ -252,6 +264,7 @@ public static class Program
                 "stale" => RunStale(Checked(CliArgs.Parse(args[1..])), args[1..]),
                 "dyncheck" => RunDynCheck(Checked(CliArgs.Parse(args[1..]))),
                 "check-water" => RunCheckWater(Checked(CliArgs.Parse(args[1..]))),
+                "compare-occlusion" => RunCompareOcclusion(Checked(CliArgs.Parse(args[1..]))),
                 "author" => RunAuthor(Checked(CliArgs.Parse(args[1..]))),
                 "lodmaker" => RunLodMaker(Checked(CliArgs.Parse(args[1..]))),
                 "convert-lod" => RunConvertLod(Checked(CliArgs.Parse(args[1..]))),
@@ -782,6 +795,131 @@ public static class Program
         if (ponds > 0 && drops == 0)
             Console.WriteLine("WARNING: no sheet would be dropped at all. If the last generate dropped some, these assets are not the ones it read (see the missing quads above).");
         return 0;
+    }
+
+    /// <summary>
+    /// Read-only: our occlusion data against another tool's, cell by cell. Both plugins are decoded with Mutagen, the load order names
+    /// each cell's worldspace (a CELL record does not carry it, and the same grid position in two worldspaces is two cells), and the
+    /// counts are <see cref="OcclusionComparison"/>'s.
+    /// </summary>
+    private static int RunCompareOcclusion(CliArgs a)
+    {
+        var oursPath = a.Get("ours") ?? throw new CliArgException("compare-occlusion needs --ours <Occlusion.esp> (AnvilLOD's plugin).");
+        var theirsPath = a.Get("theirs") ?? throw new CliArgException("compare-occlusion needs --theirs <Occlusion.esp> (the other tool's plugin).");
+        if (!File.Exists(oursPath)) throw new CliArgException($"No plugin at {oursPath}.");
+        if (!File.Exists(theirsPath)) throw new CliArgException($"No plugin at {theirsPath}.");
+
+        var gameOptions = a.Get("mo2") is { } mo2Folder
+            ? new GameContextOptions(Mode: GameSourceMode.Mo2Instance, Mo2InstanceFolder: mo2Folder, Mo2Profile: a.Get("profile"), Mo2Locations: Mo2LocationsFromArgs(a))
+            : new GameContextOptions(a.Get("data"), a.Get("plugins"));
+
+        using var game = GameContext.Open(gameOptions);
+        Console.WriteLine($"Source: {game.SourceDescription}");
+        foreach (var w in game.Warnings) Console.WriteLine("WARNING: " + w);
+
+        var worlds = CellWorldspaces(game);
+        Console.WriteLine($"Load order: {worlds.Count:N0} cells in {worlds.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count():N0} worldspaces");
+        var ours = ReadOcclusion(oursPath, worlds, "ours");
+        var theirs = ReadOcclusion(theirsPath, worlds, "theirs");
+        Console.WriteLine($"Ours:   {oursPath} ({ours.Count:N0} cells)");
+        Console.WriteLine($"Theirs: {theirsPath} ({theirs.Count:N0} cells)");
+
+        var report = OcclusionComparison.Compute(ours, theirs);
+        PrintOcclusion(report);
+        if (a.Get("csv") is { } csv)
+        {
+            WriteOcclusionCsv(report, csv);
+            Console.WriteLine($"CSV: {csv} ({(report.Shared + report.OursOnly + report.TheirsOnly):N0} cells: both, ours only, theirs only)");
+        }
+        return 0;
+    }
+
+    /// <summary>A CELL record does not name its worldspace, so the load order is asked for the parent of every cell it has.</summary>
+    private static Dictionary<FormKey, string> CellWorldspaces(GameContext game)
+    {
+        var worlds = new Dictionary<FormKey, string>();
+        foreach (var ctx in game.LoadOrder.PriorityOrder.Cell().WinningContextOverrides(game.LinkCache))
+        {
+            if (!ctx.TryGetParentSimpleContext<IWorldspaceGetter>(out var ws) || ws.Record.EditorID is not { } name) continue;
+            worlds.TryAdd(ctx.Record.FormKey, name);
+        }
+        return worlds;
+    }
+
+    /// <summary>Every CELL of one Occlusion.esp whose TVDT is 684 bytes, labelled with its worldspace. Cells this load order does not have are counted and left out.</summary>
+    private static List<OccludedCell> ReadOcclusion(string path, IReadOnlyDictionary<FormKey, string> worlds, string label)
+    {
+        using var mod = SkyrimMod.CreateFromBinaryOverlay(path, SkyrimRelease.SkyrimSE);
+        var cells = new List<OccludedCell>();
+        int withoutData = 0, unknown = 0;
+        foreach (var cell in mod.EnumerateMajorRecords<ICellGetter>())
+        {
+            if (cell.OcclusionData is not { Length: TvdtData.ByteCount } data) { withoutData++; continue; }
+            if (cell.Grid is not { } grid) continue;
+            if (!worlds.TryGetValue(cell.FormKey, out var world)) { unknown++; continue; }
+            cells.Add(new OccludedCell(world, grid.Point.X, grid.Point.Y, new TvdtData(data.Span)));
+        }
+        Console.WriteLine($"{label}: {withoutData:N0} cells have no {TvdtData.ByteCount}-byte occlusion data (left out).");
+        if (unknown > 0)
+            Console.WriteLine($"WARNING: {label}: {unknown:N0} cells are not in this load order, so their worldspace is unknown (left out).");
+        return cells;
+    }
+
+    private static void PrintOcclusion(OcclusionReport r)
+    {
+        const int blocks = TvdtData.LeavesPerSide * TvdtData.LeavesPerSide;
+        Console.WriteLine();
+        Console.WriteLine("=== Occlusion: ours against theirs, cell by cell (read-only, nothing written) ===");
+        Console.WriteLine($"Cells:               ours {r.OursCells:N0}, theirs {r.TheirsCells:N0}, both {r.Shared:N0} (ours only {r.OursOnly:N0}, theirs only {r.TheirsOnly:N0})");
+        if (r.Shared == 0)
+        {
+            Console.WriteLine("No cell is written by both plugins, so nothing can be compared: they were made from different load orders.");
+            return;
+        }
+        Console.WriteLine($"Visible LOD4 blocks: ours {r.OursLeavesPerCell:N1} of {blocks:N0} ({100 * r.OursHidden:0.0}% hidden), theirs {r.TheirsLeavesPerCell:N1} ({100 * r.TheirsHidden:0.0}% hidden)");
+        double hiddenGap = r.OursHidden - r.TheirsHidden;
+        Console.WriteLine(hiddenGap >= 0
+            ? $"Difference:          ours hides {100 * hiddenGap:0.0} points more of the LOD4 blocks than theirs, over the cells both write"
+            : $"Difference:          theirs hides {-100 * hiddenGap:0.0} points more of the LOD4 blocks than ours, over the cells both write");
+        Console.WriteLine($"Cells where ours hides more: {r.OursHidesMore:N0}; theirs hides more: {r.TheirsHidesMore:N0}; the same: {r.SameLeaves:N0}");
+        Console.WriteLine();
+        Console.WriteLine("Level  Nodes/cell  ours visible          theirs visible");
+        foreach (var l in r.Levels)
+            Console.WriteLine($"{l.Level,4}    {l.Nodes,8:N0}    {l.Ours,8:N1} ({100 * l.OursShare,5:0.0}%)   {l.Theirs,8:N1} ({100 * l.TheirsShare,5:0.0}%)");
+        Console.WriteLine();
+        Console.WriteLine("Lead bits, of the cells each side writes:");
+        foreach (var l in r.Leads)
+            Console.WriteLine($"  0b{Convert.ToString(l.Lead, 2).PadLeft(6, '0')}  ours {l.Ours,8:N0}   theirs {l.Theirs,8:N0}");
+        Console.WriteLine();
+        Console.WriteLine("Per worldspace (means over the cells both write):");
+        Console.WriteLine($"  {"worldspace",-22} {"both",9} {"ours only",10} {"theirs only",12} {"ours leaves",12} {"theirs leaves",14}");
+        foreach (var w in r.Worlds)
+            Console.WriteLine($"  {w.Worldspace,-22} {w.Shared,9:N0} {w.OursOnly,10:N0} {w.TheirsOnly,12:N0} {w.OursLeaves,12:N1} {w.TheirsLeaves,14:N1}");
+    }
+
+    /// <summary>One line per cell, both plugins' cells first, so the diff stays checkable after the printout scrolls away.</summary>
+    private static void WriteOcclusionCsv(OcclusionReport r, string path)
+    {
+        var lines = new List<string>
+        {
+            "worldspace,x,y,verdict,ours_0,ours_1,ours_2,ours_3,ours_4,ours_5,ours_6,theirs_0,theirs_1,theirs_2,theirs_3,theirs_4,theirs_5,theirs_6,ours_lead,theirs_lead",
+        };
+        void Row(CellRow c)
+        {
+            string Side(IReadOnlyList<int>? l, int i) => l is null ? "" : l[i].ToString(System.Globalization.CultureInfo.InvariantCulture);
+            string? Lead(int? lead) => lead?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
+            var cells = new List<string> { c.Worldspace, c.X.ToString(System.Globalization.CultureInfo.InvariantCulture), c.Y.ToString(System.Globalization.CultureInfo.InvariantCulture), c.Verdict };
+            for (int i = 0; i < OcclusionComparison.Levels; i++) cells.Add(Side(c.Ours, i));
+            for (int i = 0; i < OcclusionComparison.Levels; i++) cells.Add(Side(c.Theirs, i));
+            cells.Add(Lead(c.OursLead));
+            cells.Add(Lead(c.TheirsLead));
+            lines.Add(string.Join(",", cells));
+        }
+        foreach (var c in r.SharedCells) Row(c);
+        foreach (var c in r.OursOnlyCells) Row(c);
+        foreach (var c in r.TheirsOnlyCells) Row(c);
+        Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
+        File.WriteAllLines(path, lines);
     }
 
     private static int RunDynCheck(CliArgs a)
