@@ -16,6 +16,12 @@ public readonly record struct BosTarget(string Token)
 
     public static BosTarget Parse(string? token) => new(token?.Trim() ?? "");
 
+    /// <summary>A scope exclusion: <c>[Forms|-RiverwoodLocation]</c> is every location except Riverwood.</summary>
+    public bool IsExclusion => Token.StartsWith('-');
+
+    /// <summary>The token without its <c>-</c>, so a name is looked up whichever side of the scope it is on.</summary>
+    public BosTarget Include => IsExclusion ? Parse(Token[1..]) : this;
+
     public override string ToString() => Token;
 }
 
@@ -131,17 +137,14 @@ public sealed record BosTransform(
     }
 }
 
-/// <summary>A <c>[Forms]</c> or <c>[Forms|location,...]</c> line: every reference of <paramref name="Source"/> becomes one of <paramref name="Targets"/>.</summary>
+/// <summary>A <c>[Forms]</c> or <c>[Forms|location,cell,keyword,region,...]</c> line: every reference of <paramref name="Source"/> becomes one of <paramref name="Targets"/>.</summary>
 public sealed record BosBaseSwapRule(BosTarget Source, IReadOnlyList<BosTarget> Targets, IReadOnlyList<BosTarget> Scope, BosChance Chance, int Line);
 
 /// <summary>A <c>[References]</c> (ref + optional new base) or <c>[Transforms]</c> (ref only) line.</summary>
 public sealed record BosRefRule(BosTarget Reference, BosTarget Target, BosTransform Transform, int Line);
 
-public sealed record BosCounts(int BaseSwapLines, int ReferenceLines, int TransformLines, int PropertyLines,
-    int ChanceRandom, int ChanceFixed, int RandomTransforms);
-
 /// <summary>One parsed <c>*_SWAP.ini</c>: names are still names, nothing is resolved here.</summary>
-public sealed record BosFile(string Name, IReadOnlyList<BosBaseSwapRule> BaseSwaps, IReadOnlyList<BosRefRule> References, BosCounts Counts)
+public sealed record BosFile(string Name, IReadOnlyList<BosBaseSwapRule> BaseSwaps, IReadOnlyList<BosRefRule> References)
 {
     /// <summary>
     /// Reads one config, in the grammar Base Object Swapper uses: <c>[Forms]</c>, <c>[Forms|location,cell,...]</c>, <c>[References]</c>,
@@ -154,7 +157,6 @@ public sealed record BosFile(string Name, IReadOnlyList<BosBaseSwapRule> BaseSwa
         var refs = new List<BosRefRule>();
         var scope = new List<BosTarget>();
         string section = "";
-        int baseLines = 0, refLines = 0, transformLines = 0, propertyLines = 0, chanceRandom = 0, chanceFixed = 0, randomTransforms = 0;
         int lineNo = 0;
 
         foreach (var rawLine in text.Split('\n'))
@@ -191,12 +193,11 @@ public sealed record BosFile(string Name, IReadOnlyList<BosBaseSwapRule> BaseSwa
                     for (int i = 2; i < fields.Length; i++)
                     {
                         var f = fields[i].Trim();
-                        if (f.StartsWith("chancer", StringComparison.OrdinalIgnoreCase)) { chance = BosChance.Random; chanceRandom++; }
-                        else if (f.StartsWith("chances", StringComparison.OrdinalIgnoreCase)) { chance = BosChance.FixedReference; chanceFixed++; }
-                        else if (f.StartsWith("chancel", StringComparison.OrdinalIgnoreCase)) { chance = BosChance.FixedBase; chanceFixed++; }
+                        if (f.StartsWith("chancer", StringComparison.OrdinalIgnoreCase)) chance = BosChance.Random;
+                        else if (f.StartsWith("chances", StringComparison.OrdinalIgnoreCase)) chance = BosChance.FixedReference;
+                        else if (f.StartsWith("chancel", StringComparison.OrdinalIgnoreCase)) chance = BosChance.FixedBase;
                     }
                     baseSwaps.Add(new BosBaseSwapRule(source, targets, scope, chance, lineNo));
-                    baseLines++;
                     break;
                 }
                 case "references":
@@ -208,19 +209,13 @@ public sealed record BosFile(string Name, IReadOnlyList<BosBaseSwapRule> BaseSwa
                     bool hasTargetField = section == "references" && fields.Length > 2;
                     var target = hasTargetField ? BosTarget.Parse(fields[1]) : default;
                     var transform = BosTransform.Parse(SplitOps(fields, hasTargetField ? 2 : 1));
-                    if (transform.IgnoresLod) randomTransforms++;
                     refs.Add(new BosRefRule(reference, target, transform, lineNo));
-                    if (section == "references") refLines++; else transformLines++;
                     break;
                 }
-                case "properties":
-                    propertyLines++;
-                    break;
             }
         }
 
-        return new BosFile(name, baseSwaps, refs,
-            new BosCounts(baseLines, refLines, transformLines, propertyLines, chanceRandom, chanceFixed, randomTransforms));
+        return new BosFile(name, baseSwaps, refs);
     }
 
     /// <summary>Fields after the first <paramref name="skip"/> are ops; several may sit in one field, separated by commas outside parentheses.</summary>

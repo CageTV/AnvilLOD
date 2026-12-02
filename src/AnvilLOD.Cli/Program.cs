@@ -833,7 +833,7 @@ public static class Program
         foreach (var file in bos.Files) Console.WriteLine("  " + file);
         Console.WriteLine();
         Console.WriteLine($"Base swaps, everywhere:        {bos.BaseSwaps:N0}");
-        Console.WriteLine($"Base swaps, by location/cell:  {bos.ScopedSwaps:N0}");
+        Console.WriteLine($"Base swaps, by location, cell, region or keyword: {bos.ScopedSwaps:N0}");
         Console.WriteLine($"Reference edits and transforms:{bos.RefEdits,8:N0}");
         Console.WriteLine($"Chance swaps kept as they are: {bos.ChanceSkipped:N0}  (chanceR is a different pick every load; chanceS/L need BOS's seed)");
         Console.WriteLine($"Multi-target swaps left alone: {bos.MultiTargetSkipped:N0}");
@@ -842,8 +842,7 @@ public static class Program
         {
             Console.WriteLine();
             Console.WriteLine($"{bos.Unresolved.Count:N0} name(s) did not resolve to a record of this load order:");
-            foreach (var name in bos.Unresolved.Take(25)) Console.WriteLine("  " + name);
-            if (bos.Unresolved.Count > 25) Console.WriteLine($"  ... and {bos.Unresolved.Count - 25:N0} more");
+            foreach (var name in bos.Unresolved) Console.WriteLine("  " + name);
             Console.WriteLine("A swap whose name does not resolve is not applied, so those objects keep the LOD of the base their plugin gives them.");
         }
         Console.WriteLine();

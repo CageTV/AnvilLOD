@@ -48,7 +48,6 @@ public class BosConfigTests
         var rule = file.BaseSwaps[0];
         Assert.Equal(BosChance.Random, rule.Chance);
         Assert.Single(rule.Targets);
-        Assert.Equal(1, file.Counts.ChanceRandom);
 
         var fixedChance = BosFile.Parse("Pelts_SWAP.ini", """
             [Forms]
@@ -132,7 +131,6 @@ public class BosConfigTests
             0x1234~Skyrim.esm|posA(0,0,1),rotA(0,0,2,0,0,90)
             """);
         Assert.True(file.References[0].Transform.IgnoresLod);
-        Assert.Equal(1, file.Counts.RandomTransforms);
     }
 
     [Fact]
@@ -148,7 +146,6 @@ public class BosConfigTests
 
         Assert.True(file.References[0].Target.IsEmpty);
         Assert.True(file.References[0].Transform.IsEmpty);
-        Assert.Equal(1, file.Counts.PropertyLines);
     }
 
     [Fact]

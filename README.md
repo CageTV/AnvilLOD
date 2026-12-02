@@ -406,8 +406,10 @@ It is new and follows xLODGen's result closely, not exactly. Compared with an xL
 The game applies every `*_SWAP.ini` in the data folder while it loads, so those files always win over the plugins. AnvilLOD reads
 them the same way before it scans - all of them, in file-name order, the last one winning - so the LOD shows what the game shows.
 
-- `[Forms]` and `[Forms|location,cell,...]` base swaps, child locations included: a farmhouse swapped to a mod's model gets that
-  model's LOD, and a swap scoped to one location only applies there.
+- `[Forms]` and `[Forms|location,cell,keyword,region,...]` base swaps, child locations included: a farmhouse swapped to a mod's
+  model gets that model's LOD, and a swap scoped to one location - or region, or worldspace, or a location keyword, or every
+  location except one with `-name` - only applies there. A cell carries its regions and its locations' keywords, so a region
+  scope needs no polygon maths.
 - `[References]` and `[Transforms]`: `posA`/`posR`, `rotA`/`rotR`, `scale`/`scaleA` and `flags(...)`. A reference tagged
   `flags(0x00000800)` is initially disabled in game, so it gets no LOD either - which is the usual way a mod removes an object.
 - Not applied, deliberately: `chanceR` (a different pick every load, so no single LOD answer exists; DynDOLOD keeps the original

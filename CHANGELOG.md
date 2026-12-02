@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.3.3 (2026-12-02)
+
+### Base Object Swapper: match the scope the game matches
+
+- A `[Forms|...]` scope is a location, cell, keyword or region, with `-name` exclusions (Base Object Swapper's own readme).
+  AnvilLOD read only locations and cells, so `[Forms|Brie2npassReach01]` (a region in Skyrim.esm), `[Forms|WindhelmWorld]` (a
+  worldspace) and `[Forms|-RiverwoodLocation]` (an exclusion) dropped the whole rule - the game applies them, so the LOD does too
+  now. A cell carries its regions (`ICellGetter.Regions`) and its locations' keywords, so no polygon maths is needed.
+- The C: list's first 36 unresolved names are now 22, and they are not Base Object Swapper's fault: four were regions and now
+  apply; the 16 Copper Ware names, `dtaBarrel02` and the five `Farmhouse*shor` names are not records of any plugin in this
+  profile (that patch is for Jorrvaskr Kitchen SE, `dtaBarrel02` for Dynamic Things Alternative, the `shor` names for a Shor's
+  Stone module - none installed), so the game cannot swap them either. `DanFallForest02` is a typo for the region
+  `lcDanFallForest02`, which keeps the Rift rule out in game as well.
+- A rule AnvilLOD skips no longer asks for its names, each later type is read only while a name is still open, and the per-file
+  `BosCounts` nobody read is gone. 5 new tests (549/549).
+
+
 ## 0.3.2 (2026-12-02)
 
 ### Base Object Swapper: the LOD shows what the game swaps

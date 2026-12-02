@@ -454,7 +454,7 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
             // Base Object Swapper reaches a city's objects too: swap the base and move the reference before it is copied out.
             var pcEdit = bos.Edit(r.FormKey);
             if (pcEdit?.Target is { } pcBase) baseKey = pcBase;
-            else if (pctx.TryGetParentSimpleContext<ICellGetter>(out var pcCell) && bos.Swapped(baseKey.Value, pcCell.Record.FormKey) is { } pcSwapped) baseKey = pcSwapped;
+            else if (pctx.TryGetParentSimpleContext<ICellGetter>(out var pcCell) && bos.Swapped(baseKey.Value, pcCell.Record.FormKey, targets[0].WorldKey) is { } pcSwapped) baseKey = pcSwapped;
             var pcOps = pcEdit?.Transform ?? BosTransform.None;
             if (pcOps.Hides) { pcSwitchable++; return; }   // deleted by the INI: nothing to copy out
 
@@ -540,7 +540,7 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
                 // The game swaps this reference's base and moves it at load time: the LOD shows the swapped model where the swap puts it.
                 var bosEdit = bos.Edit(r.FormKey);
                 if (bosEdit?.Target is { } bosBase) baseKey = bosBase;
-                else if (ctx.TryGetParentSimpleContext<ICellGetter>(out var bosCell) && bos.Swapped(baseKey.Value, bosCell.Record.FormKey) is { } swappedBase) baseKey = swappedBase;
+                else if (ctx.TryGetParentSimpleContext<ICellGetter>(out var bosCell) && bos.Swapped(baseKey.Value, bosCell.Record.FormKey, wsCtx.Record.FormKey) is { } swappedBase) baseKey = swappedBase;
                 var bosOps = bosEdit?.Transform ?? BosTransform.None;
                 if (copy is not null && copy.IgnoresEditorId(baseEdid.GetOrAdd(baseKey.Value, k => linkCache.TryResolve(k, out var b) ? b.EditorID : null)))
                 { childCopyIgnored++; return; }
