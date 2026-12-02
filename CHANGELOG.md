@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.4 (2026-12-02)
+
+### Fix: the scan no longer stops on a cell that is in no region
+
+- 0.3.3 built a scoped Base Object Swapper rule's cell scope with `ICellGetter.Regions` unguarded. Most cells are in no
+  region at all and Mutagen hands those back as a null list rather than an empty one, so the scan died with
+  `NullReferenceException` in `BosSwaps.ScopeOfCell` (`BosSwaps.cs:242`) about 22 s into a Tabula run, before a single block
+  was built: scan and generate both stopped and the GUI reported it as an unexpected error. `Regions` is guarded now, as are
+  the two nullable location links the same scope walks (`cell.Location`, `record.ParentLocation`).
+- The H: profile that stopped now scans to the end in 29 s with 0.3.3's numbers intact: 33 config(s), 266 base swap(s)
+  everywhere, 120 by scope, 396 reference edits, 35 chance swaps, 22 unresolved names, 1,909 blocks to rebuild. 549/549 tests.
+
+
 ## 0.3.3 (2026-12-02)
 
 ### Base Object Swapper: match the scope the game matches
