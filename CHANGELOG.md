@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.3.1 (2026-12-02)
+
+### `compare-occlusion` now answers whether "hides more" is over-culling
+
+- The false-hide half: every shared cell casts 64 jittered rays, each from a random standable point in the cell (eye 128 above the ground) to a random point of a random block within the generator's 100-cell radius, and walks the line through the ground exactly as `OcclusionCalculator.Sees` does. A block a plugin hides that a ray reaches is a false hide: its ground is drawn, so hiding the block culls what is on screen. "Hides more" alone cannot tell that apart from hiding better.
+- The ground is the plugins' own MHDT, decoded from every CELL with the exact inverse of `BuildMaxHeight` (ours where ours has one, the other plugin's otherwise), so the test needs no scan or LOD grid. Both plugins are judged against the same rays and the same ground; the rays are seeded by the cell, so a later run samples exactly the same ones and a before/after difference is not sampling noise.
+- The first run on the H: list (120,789 cells, 65 worldspaces; 14,946 shared cells, 0 skipped): 554,901 rays went to a block either side hides, and 52,274 reached its ground. Ours hides 4,904 of those 52,274 (9.38%), DynDOLOD 51,083 (97.72%). Against the bare ground nearly every block their file hides can be reached - their height map holds object LOD - while 9.4% is our own baseline, the number a hide change has to keep from rising. The pair predates 0.2.99, so this is a baseline, not a verdict on the deployed build.
+- `--csv` gained `rays,reached,false_ours,false_theirs` per cell.
+- Review of the new command: a cell with no worldspace in the load order, no grid or no MHDT is now counted in its own warning instead of being dropped silently; a worldspace only one plugin writes shows `-` rather than a 0.0 mean; an MHDT with the wrong size is skipped instead of walked; the progress line reports the count it actually tested; and the radius is now measured from the cell's centre, as the generator measures it, so a boundary block is not called a false hide when the generator never shows it.
+- 9 tests for the ray test (an MHDT step, a clear ray, a 5,000-high ridge, one-sided cells, no MHDT, a short MHDT, no .lod, the seeded rays, and the generator's own flat cell); 533/533 pass.
+- Not deployed: 0.2.99 is still what the load order runs; the rig ships with 0.3.1.
+
 ## 0.3.0 (2026-12-01)
 
 ### New read-only command: our occlusion against DynDOLOD's, cell by cell

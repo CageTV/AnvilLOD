@@ -1,7 +1,7 @@
 namespace AnvilLOD.Core.Occlusion;
 
-/// <summary>A cell's decoded TVDT, labelled with the worldspace it belongs to and its grid position.</summary>
-public readonly record struct OccludedCell(string Worldspace, int X, int Y, TvdtData Data);
+/// <summary>A cell's decoded TVDT and, when the plugin carries it, its MHDT: the ground the false-hide rays walk.</summary>
+public readonly record struct OccludedCell(string Worldspace, int X, int Y, TvdtData Data, MaxHeightData? MaxHeight = null);
 
 /// <summary>One cell as the comparison reports it. A null side is a cell only the other plugin writes.</summary>
 public sealed record CellRow(string Worldspace, int X, int Y, IReadOnlyList<int>? Ours, IReadOnlyList<int>? Theirs, int? OursLead, int? TheirsLead)

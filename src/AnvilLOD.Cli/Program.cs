@@ -34,6 +34,10 @@ public static class Program
                                          per-worldspace table. A CELL record does not name its worldspace, so the load order does:
                                          this needs the same source as check-water. Writes nothing and needs no generate.
                                          --ours is AnvilLOD's plugin, --theirs the other tool's; --csv writes one line per cell.
+                                         The false-hide half then casts 64 jittered rays from each shared cell (eye 128 above the
+                                         ground) to a block within 100 cells and counts the blocks each side hides that a ray
+                                         reaches: those are over-culling, which "hides more" alone cannot tell apart from hiding
+                                         better. The ground is the plugins' own MHDT, so no scan or LOD grid is needed.
           AnvilLOD stale --baseline <file> --snapshot|--check|--refresh [scan options]
                                          Read-only staleness report for LOD another tool made (DynDOLOD, xLODGen).
                                          --snapshot right after that tool finished records what every object-LOD block
@@ -800,7 +804,8 @@ public static class Program
     /// <summary>
     /// Read-only: our occlusion data against another tool's, cell by cell. Both plugins are decoded with Mutagen, the load order names
     /// each cell's worldspace (a CELL record does not carry it, and the same grid position in two worldspaces is two cells), and the
-    /// counts are <see cref="OcclusionComparison"/>'s.
+    /// counts are <see cref="OcclusionComparison"/>'s, and then <see cref="FalseHideTest"/> casts the jittered rays through the cells'
+    /// own MHDT to count the hides a ray reaches.
     /// </summary>
     private static int RunCompareOcclusion(CliArgs a)
     {
@@ -817,7 +822,8 @@ public static class Program
         Console.WriteLine($"Source: {game.SourceDescription}");
         foreach (var w in game.Warnings) Console.WriteLine("WARNING: " + w);
 
-        var worlds = CellWorldspaces(game);
+        var worlds = CellWorldspaces(game, out int unnamed);
+        if (unnamed > 0) Console.WriteLine($"WARNING: {unnamed:N0} cells in the load order have no worldspace, so a plugin cell at that position cannot be named.");
         Console.WriteLine($"Load order: {worlds.Count:N0} cells in {worlds.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count():N0} worldspaces");
         var ours = ReadOcclusion(oursPath, worlds, "ours");
         var theirs = ReadOcclusion(theirsPath, worlds, "theirs");
@@ -826,43 +832,101 @@ public static class Program
 
         var report = OcclusionComparison.Compute(ours, theirs);
         PrintOcclusion(report);
+
+        var raySettings = new FalseHideSettings();
+        var lod = WorldLodSettings(game, report.Worlds.Select(w => w.Worldspace));
+        var rays = FalseHideTest.Compute(ours, theirs, lod, WorldDefaults(game), raySettings, new SyncProgress(Console.WriteLine));
+        PrintFalseHides(rays, raySettings);
+
         if (a.Get("csv") is { } csv)
         {
-            WriteOcclusionCsv(report, csv);
+            WriteOcclusionCsv(report, rays, csv);
             Console.WriteLine($"CSV: {csv} ({(report.Shared + report.OursOnly + report.TheirsOnly):N0} cells: both, ours only, theirs only)");
         }
         return 0;
     }
 
     /// <summary>A CELL record does not name its worldspace, so the load order is asked for the parent of every cell it has.</summary>
-    private static Dictionary<FormKey, string> CellWorldspaces(GameContext game)
+    private static Dictionary<FormKey, string> CellWorldspaces(GameContext game, out int withoutWorldspace)
     {
         var worlds = new Dictionary<FormKey, string>();
+        withoutWorldspace = 0;
         foreach (var ctx in game.LoadOrder.PriorityOrder.Cell().WinningContextOverrides(game.LinkCache))
         {
-            if (!ctx.TryGetParentSimpleContext<IWorldspaceGetter>(out var ws) || ws.Record.EditorID is not { } name) continue;
+            if (!ctx.TryGetParentSimpleContext<IWorldspaceGetter>(out var ws) || ws.Record.EditorID is not { } name) { withoutWorldspace++; continue; }
             worlds.TryAdd(ctx.Record.FormKey, name);
         }
         return worlds;
     }
 
-    /// <summary>Every CELL of one Occlusion.esp whose TVDT is 684 bytes, labelled with its worldspace. Cells this load order does not have are counted and left out.</summary>
+    /// <summary>The worldspace's default water height: the ground a false-hide ray uses where a cell has no MHDT, as the generator's height grid does.</summary>
+    private static Dictionary<string, float> WorldDefaults(GameContext game)
+    {
+        var result = new Dictionary<string, float>(StringComparer.OrdinalIgnoreCase);
+        foreach (var ws in game.LoadOrder.PriorityOrder.Worldspace().WinningOverrides())
+        {
+            if (ws.EditorID is not { } name) continue;
+            float water = ws.LandDefaults?.DefaultWaterHeight is { } h && float.IsFinite(h) ? h : -14000f;
+            result.TryAdd(name, water);
+        }
+        return result;
+    }
+
+    /// <summary>The worldspace's LOD settings from the game data, as the engine reads them: a false-hide ray needs them to name the 4-cell block a cell is in (a CELL record does not).</summary>
+    private static Dictionary<string, LodSettings> WorldLodSettings(GameContext game, IEnumerable<string> worldspaces)
+    {
+        var result = new Dictionary<string, LodSettings>(StringComparer.OrdinalIgnoreCase);
+        var assets = game.BuildAssets(k => k.StartsWith("lodsettings\\", StringComparison.Ordinal));
+        foreach (var ws in worldspaces.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            if (!assets.TryOpen(LodSettings.RelativePathFor(ws), out var stream)) continue;
+            using (stream)
+            {
+                var buffer = new byte[LodSettings.SizeInBytes];
+                stream.ReadExactly(buffer);
+                result[ws] = LodSettings.Parse(buffer);
+            }
+        }
+        return result;
+    }
+
+    /// <summary>Every CELL of one Occlusion.esp whose TVDT is 684 bytes, labelled with its worldspace and carrying its MHDT when it has one. Cells this load order does not have are counted and left out.</summary>
     private static List<OccludedCell> ReadOcclusion(string path, IReadOnlyDictionary<FormKey, string> worlds, string label)
     {
         using var mod = SkyrimMod.CreateFromBinaryOverlay(path, SkyrimRelease.SkyrimSE);
         var cells = new List<OccludedCell>();
-        int withoutData = 0, unknown = 0;
+        int withoutData = 0, withoutGrid = 0, withoutHeight = 0, unknown = 0;
         foreach (var cell in mod.EnumerateMajorRecords<ICellGetter>())
         {
             if (cell.OcclusionData is not { Length: TvdtData.ByteCount } data) { withoutData++; continue; }
-            if (cell.Grid is not { } grid) continue;
+            if (cell.Grid is not { } grid) { withoutGrid++; continue; }
             if (!worlds.TryGetValue(cell.FormKey, out var world)) { unknown++; continue; }
-            cells.Add(new OccludedCell(world, grid.Point.X, grid.Point.Y, new TvdtData(data.Span)));
+            var height = ReadMaxHeight(cell);
+            if (height is null) withoutHeight++;
+            cells.Add(new OccludedCell(world, grid.Point.X, grid.Point.Y, new TvdtData(data.Span), height));
         }
         Console.WriteLine($"{label}: {withoutData:N0} cells have no {TvdtData.ByteCount}-byte occlusion data (left out).");
+        if (withoutGrid > 0) Console.WriteLine($"WARNING: {label}: {withoutGrid:N0} cells have no grid position (left out).");
         if (unknown > 0)
             Console.WriteLine($"WARNING: {label}: {unknown:N0} cells are not in this load order, so their worldspace is unknown (left out).");
+        if (withoutHeight > 0)
+            Console.WriteLine($"WARNING: {label}: {withoutHeight:N0} of the cells read have no max height data (MHDT), so the false-hide test skips them.");
         return cells;
+    }
+
+    /// <summary>
+    /// A cell's MHDT as <see cref="MaxHeightData"/>: the reverse of <see cref="OcclusionStage"/>'s write (it sets the map's [y, x] to
+    /// the file's X-major step), so a plugin this tool wrote reads back the field it generated. Null when the cell has no MHDT.
+    /// </summary>
+    private static MaxHeightData? ReadMaxHeight(ICellGetter cell)
+    {
+        if (cell.MaxHeightData is not { } mh) return null;
+        var steps = new byte[MaxHeightData.ByteCount];
+        for (int x = 0; x < MaxHeightData.Sides; x++)
+            for (int y = 0; y < MaxHeightData.Sides; y++)
+                steps[x * MaxHeightData.Sides + y] = mh.HeightMap[y, x];
+        float offset = mh.Offset;
+        return float.IsFinite(offset) ? new MaxHeightData(offset, steps) : null;
     }
 
     private static void PrintOcclusion(OcclusionReport r)
@@ -894,25 +958,34 @@ public static class Program
         Console.WriteLine("Per worldspace (means over the cells both write):");
         Console.WriteLine($"  {"worldspace",-22} {"both",9} {"ours only",10} {"theirs only",12} {"ours leaves",12} {"theirs leaves",14}");
         foreach (var w in r.Worlds)
-            Console.WriteLine($"  {w.Worldspace,-22} {w.Shared,9:N0} {w.OursOnly,10:N0} {w.TheirsOnly,12:N0} {w.OursLeaves,12:N1} {w.TheirsLeaves,14:N1}");
+        {
+            string Mean(double v) => w.Shared == 0 ? "-" : v.ToString("N1", System.Globalization.CultureInfo.InvariantCulture);
+            Console.WriteLine($"  {w.Worldspace,-22} {w.Shared,9:N0} {w.OursOnly,10:N0} {w.TheirsOnly,12:N0} {Mean(w.OursLeaves),12} {Mean(w.TheirsLeaves),14}");
+        }
     }
 
     /// <summary>One line per cell, both plugins' cells first, so the diff stays checkable after the printout scrolls away.</summary>
-    private static void WriteOcclusionCsv(OcclusionReport r, string path)
+    private static void WriteOcclusionCsv(OcclusionReport r, FalseHideReport? falseHides, string path)
     {
         var lines = new List<string>
         {
-            "worldspace,x,y,verdict,ours_0,ours_1,ours_2,ours_3,ours_4,ours_5,ours_6,theirs_0,theirs_1,theirs_2,theirs_3,theirs_4,theirs_5,theirs_6,ours_lead,theirs_lead",
+            "worldspace,x,y,verdict,ours_0,ours_1,ours_2,ours_3,ours_4,ours_5,ours_6,theirs_0,theirs_1,theirs_2,theirs_3,theirs_4,theirs_5,theirs_6,ours_lead,theirs_lead,rays,reached,false_ours,false_theirs",
         };
+        var ray = falseHides?.Rows.ToDictionary(c => (c.Worldspace.ToLowerInvariant(), c.X, c.Y));
         void Row(CellRow c)
         {
             string Side(IReadOnlyList<int>? l, int i) => l is null ? "" : l[i].ToString(System.Globalization.CultureInfo.InvariantCulture);
-            string? Lead(int? lead) => lead?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
+            string Lead(int? lead) => lead?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "";
             var cells = new List<string> { c.Worldspace, c.X.ToString(System.Globalization.CultureInfo.InvariantCulture), c.Y.ToString(System.Globalization.CultureInfo.InvariantCulture), c.Verdict };
             for (int i = 0; i < OcclusionComparison.Levels; i++) cells.Add(Side(c.Ours, i));
             for (int i = 0; i < OcclusionComparison.Levels; i++) cells.Add(Side(c.Theirs, i));
             cells.Add(Lead(c.OursLead));
             cells.Add(Lead(c.TheirsLead));
+            var f = ray is not null && ray.TryGetValue((c.Worldspace.ToLowerInvariant(), c.X, c.Y), out var hit) ? hit : null;
+            cells.Add(f?.Rays.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "");
+            cells.Add(f?.Reached.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "");
+            cells.Add(f?.Ours.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "");
+            cells.Add(f?.Theirs.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "");
             lines.Add(string.Join(",", cells));
         }
         foreach (var c in r.SharedCells) Row(c);
@@ -920,6 +993,36 @@ public static class Program
         foreach (var c in r.TheirsOnlyCells) Row(c);
         Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(path))!);
         File.WriteAllLines(path, lines);
+    }
+
+    /// <summary>The false-hide totals: a ray reaches a block its side hides, so that block is visible and hiding it is over-culling.</summary>
+    private static void PrintFalseHides(FalseHideReport r, FalseHideSettings s)
+    {
+        Console.WriteLine();
+        Console.WriteLine("=== False hides: does 'hides more' over-cull? (jittered rays from each shared cell, read-only, nothing written) ===");
+        Console.WriteLine($"Ray test: {s.RaysPerCell} rays per shared cell, eye {s.EyeHeight:0} above the ground, clearance {s.Clearance:0}, radius {s.RadiusCells} cells;");
+        Console.WriteLine("          the ground is the plugins' own MHDT (ours, theirs where ours has none), walked like the generator's line of sight.");
+        if (r.SkippedWorlds.Count > 0)
+            Console.WriteLine($"WARNING: {r.SkippedWorlds.Count:N0} worldspaces have no LODSettings\\<worldspace>.lod, so their cells cannot be indexed and were skipped: {string.Join(", ", r.SkippedWorlds.Take(8))}");
+        Console.WriteLine($"Cells: {r.Cells:N0} tested, {r.Skipped:N0} skipped (no MHDT, or no LODSettings .lod for their worldspace).");
+        if (r.Reached == 0)
+        {
+            Console.WriteLine(r.Rays == 0
+                ? "No sampled ray reaches a block either side hides, so there is no false hide to count."
+                : $"Of {r.Rays:N0} rays to a block either side hides, none reached its ground: nothing is a false hide.");
+            return;
+        }
+        Console.WriteLine($"Rays: {r.Rays:N0} went to a block either side hides; {r.Reached:N0} reached its ground (the rest are blocked, so their hide is right).");
+        Console.WriteLine($"Ours:   false hides {r.Ours:N0} of {r.Reached:N0} ({100 * r.OursShare:0.00}% of the sampled visible blocks)");
+        Console.WriteLine($"Theirs: false hides {r.Theirs:N0} of {r.Reached:N0} ({100 * r.TheirsShare:0.00}%)");
+        var worst = r.Rows.Where(c => c.Ours > 0).OrderByDescending(c => c.Ours).ThenBy(c => c.Worldspace, StringComparer.OrdinalIgnoreCase).ThenBy(c => c.X).ThenBy(c => c.Y).Take(10).ToList();
+        if (worst.Count > 0)
+        {
+            Console.WriteLine("Cells where ours hides the most visible blocks:");
+            foreach (var c in worst)
+                Console.WriteLine($"  {c.Worldspace,-22} {c.X,5},{c.Y,-5} {c.Ours,4} of {c.Reached,4} reached ({c.Rays,4} rays)");
+        }
+        Console.WriteLine("Gate: a hide change is accepted only if the false-hide count does not rise while hidden leaves do.");
     }
 
     private static int RunDynCheck(CliArgs a)
