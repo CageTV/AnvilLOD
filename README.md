@@ -401,6 +401,23 @@ It is new and follows xLODGen's result closely, not exactly. Compared with an xL
 
 `Occlusion.esp` also gives static records that have empty object bounds (0,0,0 to 0,0,0) the bounds of their model. With occlusion data in the cells the engine culls an object by its record's bounds, and a record without any is a point on the ground, so the object is never drawn. Replacements made with Base Object Swapper and hand-made statics are the usual ones (for example whole farmhouses missing in Falkreath with Unique Farmhouse Architecture, while their doors and fences still showed). The base game's and Creation Club's own records are left alone, as are models smaller than 24 units. The number of records fixed is in `AnvilLOD.log`.
 
+## Base Object Swapper
+
+The game applies every `*_SWAP.ini` in the data folder while it loads, so those files always win over the plugins. AnvilLOD reads
+them the same way before it scans - all of them, in file-name order, the last one winning - so the LOD shows what the game shows.
+
+- `[Forms]` and `[Forms|location,cell,...]` base swaps, child locations included: a farmhouse swapped to a mod's model gets that
+  model's LOD, and a swap scoped to one location only applies there.
+- `[References]` and `[Transforms]`: `posA`/`posR`, `rotA`/`rotR`, `scale`/`scaleA` and `flags(...)`. A reference tagged
+  `flags(0x00000800)` is initially disabled in game, so it gets no LOD either - which is the usual way a mod removes an object.
+- Not applied, deliberately: `chanceR` (a different pick every load, so no single LOD answer exists; DynDOLOD keeps the original
+  base too, its `SwapsChance=0`), `chanceS`/`chanceL` (fixed by a seed this reader does not reproduce) and a line with several
+  targets. Those references keep the base their plugin gives them.
+- A name this load order does not have is reported and its swap is skipped, so a typo in an INI cannot quietly change LOD.
+
+`AnvilLOD bos --mo2 <instance>` prints what it reads - every config, the counts, and the names that did not resolve - without
+generating anything. A generate names the same totals on its `Base Object Swapper:` line in `AnvilLOD.log`.
+
 ## Object LOD inset (smooth swap)
 
 The engine swaps object LOD for the real objects by itself: it loads the full model first, then unloads the LOD, so both are drawn for a moment, and there is no setting that fades one into the other. Where the two surfaces coincide that shows as flicker. **Object LOD inset** (`--object-inset <units>`, a dropdown under Objects in the app; off by default) pulls every other object in LOD4 and LOD8 (buildings, walls, rocks; ice, mountains and ships have their own insets) a few units inside its own surface along its smoothed normals, so the full model is always the nearer one in that ring. Flat pieces (roads, floor slabs, planks on the ground; shapes lower than four times the inset) are left alone, because moving them down would sink them under the terrain. LOD8 is pulled twice as far as LOD4, so that while the engine swaps LOD8 for LOD4 for the real model, the three never share a surface. Try 2 or 4 units if objects shimmer as they load in. It changes the LOD blocks, so generate again after changing it.

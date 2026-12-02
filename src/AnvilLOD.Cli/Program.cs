@@ -49,6 +49,11 @@ public static class Program
                                          into that folder, to load as a mod after the original LOD output so
                                          it wins; the snapshot is then updated to the new state. Object LOD blocks only:
                                          no plugins, dynamic LOD or tree LOD (.btt) are touched.
+          AnvilLOD bos [--mo2 <instance> [--profile <name>] | --data <path>]
+                                         Read-only: every *_SWAP.ini in the data folder (Base Object Swapper), read the way the game
+                                         reads it, with what each one would change: base swaps everywhere and by location or cell,
+                                         reference edits and transforms, and what is deliberately left alone (chanceR, multi-target).
+                                         A generate applies the same rules before the scan. Writes nothing.
           AnvilLOD author --plugin <file> --author-out <folder> [options]
                                          Mod author tools: report the plugin's objects and trees that have no
                                          LOD, and generate LOD meshes, tree billboards and a rule file for them
@@ -268,6 +273,7 @@ public static class Program
                 "stale" => RunStale(Checked(CliArgs.Parse(args[1..])), args[1..]),
                 "dyncheck" => RunDynCheck(Checked(CliArgs.Parse(args[1..]))),
                 "check-water" => RunCheckWater(Checked(CliArgs.Parse(args[1..]))),
+                "bos" => RunBos(Checked(CliArgs.Parse(args[1..]))),
                 "compare-occlusion" => RunCompareOcclusion(Checked(CliArgs.Parse(args[1..]))),
                 "author" => RunAuthor(Checked(CliArgs.Parse(args[1..]))),
                 "lodmaker" => RunLodMaker(Checked(CliArgs.Parse(args[1..]))),
@@ -802,6 +808,49 @@ public static class Program
     }
 
     /// <summary>
+    /// <summary>Read-only: which Base Object Swapper configs this load order loads, and what a generate would apply from them.</summary>
+    private static int RunBos(CliArgs a)
+    {
+        var gameOptions = a.Get("mo2") is { } mo2Folder
+            ? new GameContextOptions(Mode: GameSourceMode.Mo2Instance, Mo2InstanceFolder: mo2Folder, Mo2Profile: a.Get("profile"), Mo2Locations: Mo2LocationsFromArgs(a))
+            : new GameContextOptions(a.Get("data"), a.Get("plugins"));
+
+        using var game = GameContext.Open(gameOptions);
+        Console.WriteLine($"Source: {game.SourceDescription}");
+        foreach (var w in game.Warnings) Console.WriteLine("WARNING: " + w);
+
+        // Only the configs are needed, so the index stays small.
+        var assets = game.BuildAssets(p => p.EndsWith("_swap.ini", StringComparison.OrdinalIgnoreCase));
+        var bos = BosSwaps.Load(game, assets, new SyncProgress(Console.WriteLine));
+        if (bos.Files.Count == 0)
+        {
+            Console.WriteLine("No *_SWAP.ini in the data folder: Base Object Swapper has nothing to apply, so the LOD already matches the game.");
+            return 0;
+        }
+
+        Console.WriteLine();
+        Console.WriteLine($"{bos.Files.Count:N0} config(s), in the order the game reads them (a later file wins):");
+        foreach (var file in bos.Files) Console.WriteLine("  " + file);
+        Console.WriteLine();
+        Console.WriteLine($"Base swaps, everywhere:        {bos.BaseSwaps:N0}");
+        Console.WriteLine($"Base swaps, by location/cell:  {bos.ScopedSwaps:N0}");
+        Console.WriteLine($"Reference edits and transforms:{bos.RefEdits,8:N0}");
+        Console.WriteLine($"Chance swaps kept as they are: {bos.ChanceSkipped:N0}  (chanceR is a different pick every load; chanceS/L need BOS's seed)");
+        Console.WriteLine($"Multi-target swaps left alone: {bos.MultiTargetSkipped:N0}");
+        Console.WriteLine($"Random-range transforms:       {bos.RandomTransforms:N0}  (no fixed answer, so the reference gets no LOD)");
+        if (bos.Unresolved.Count > 0)
+        {
+            Console.WriteLine();
+            Console.WriteLine($"{bos.Unresolved.Count:N0} name(s) did not resolve to a record of this load order:");
+            foreach (var name in bos.Unresolved.Take(25)) Console.WriteLine("  " + name);
+            if (bos.Unresolved.Count > 25) Console.WriteLine($"  ... and {bos.Unresolved.Count - 25:N0} more");
+            Console.WriteLine("A swap whose name does not resolve is not applied, so those objects keep the LOD of the base their plugin gives them.");
+        }
+        Console.WriteLine();
+        Console.WriteLine("A generate applies all of this before the scan: LOD gets the swapped base's model, at the position the transform puts it.");
+        return 0;
+    }
+
     /// Read-only: our occlusion data against another tool's, cell by cell. Both plugins are decoded with Mutagen, the load order names
     /// each cell's worldspace (a CELL record does not carry it, and the same grid position in two worldspaces is two cells), and the
     /// counts are <see cref="OcclusionComparison"/>'s, and then <see cref="FalseHideTest"/> casts the jittered rays through the cells'

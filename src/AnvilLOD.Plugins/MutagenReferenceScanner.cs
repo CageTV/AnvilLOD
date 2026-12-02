@@ -183,6 +183,8 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
         var missingByWorld = new ConcurrentDictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         var missingByWorldType = new ConcurrentDictionary<string, long>(StringComparer.OrdinalIgnoreCase);   // "worldspace|plugin\model_formid"
         var runtimeIds = RuntimeFormIds.FromLoadOrder(_game.LoadOrder);
+        // Base Object Swapper: the game applies these configs at load time, so the LOD has to as well.
+        var bos = BosSwaps.Load(_game, _assets, progress, ct);
         // Tree billboards without TexGen (opt-in): rendered from the model into AnvilLOD's cache, which the asset index reads last.
         var treeSynth = options.TreeLod && options.RenderTreeBillboards ? new TreeBillboardSynth(_assets) : null;
         var texGenListed = new Lazy<HashSet<string>>(() => _assets is AssetIndex ai ? TexGenLists.Read(ai) : []);
@@ -449,6 +451,12 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
             int cx = g.Point.X, cy = g.Point.Y;
             var baseKey = r.Base.FormKeyNullable;
             if (baseKey is null || baseKey.Value.IsNull) return;
+            // Base Object Swapper reaches a city's objects too: swap the base and move the reference before it is copied out.
+            var pcEdit = bos.Edit(r.FormKey);
+            if (pcEdit?.Target is { } pcBase) baseKey = pcBase;
+            else if (pctx.TryGetParentSimpleContext<ICellGetter>(out var pcCell) && bos.Swapped(baseKey.Value, pcCell.Record.FormKey) is { } pcSwapped) baseKey = pcSwapped;
+            var pcOps = pcEdit?.Transform ?? BosTransform.None;
+            if (pcOps.Hides) { pcSwitchable++; return; }   // deleted by the INI: nothing to copy out
 
             foreach (var t in targets)
             {
@@ -492,8 +500,9 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
 
                 parentCopies.Add(new ParentCopy(t.Config.Child, t.WorldKey.ModKey.FileName.String, t.WorldKey.ID,
                     r.FormKey.ModKey.FileName.String, r.FormKey.ID, edid, model,
-                    new Vector3(p.Position.X, p.Position.Y, p.Position.Z), new Vector3(p.Rotation.X, p.Rotation.Y, p.Rotation.Z),
-                    r.Scale ?? 1f, cx, cy, childCell, alt));
+                    pcOps.ApplyPosition(new Vector3(p.Position.X, p.Position.Y, p.Position.Z)),
+                    pcOps.ApplyRotation(new Vector3(p.Rotation.X, p.Rotation.Y, p.Rotation.Z)),
+                    pcOps.ApplyScale(r.Scale ?? 1f), cx, cy, childCell, alt));
                 parentCopiesByChild[t.Config.Child] = parentCopiesByChild.GetValueOrDefault(t.Config.Child) + 1;
             }
         }
@@ -528,12 +537,18 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
             {
                 var baseKey = r.Base.FormKeyNullable;
                 if (baseKey is null || baseKey.Value.IsNull) return;
+                // The game swaps this reference's base and moves it at load time: the LOD shows the swapped model where the swap puts it.
+                var bosEdit = bos.Edit(r.FormKey);
+                if (bosEdit?.Target is { } bosBase) baseKey = bosBase;
+                else if (ctx.TryGetParentSimpleContext<ICellGetter>(out var bosCell) && bos.Swapped(baseKey.Value, bosCell.Record.FormKey) is { } swappedBase) baseKey = swappedBase;
+                var bosOps = bosEdit?.Transform ?? BosTransform.None;
                 if (copy is not null && copy.IgnoresEditorId(baseEdid.GetOrAdd(baseKey.Value, k => linkCache.TryResolve(k, out var b) ? b.EditorID : null)))
                 { childCopyIgnored++; return; }
 
                 if (options.TreeLod && isTreeCache.GetOrAdd(baseKey.Value, IsTree))
                 {
-                    var raw0 = r.MajorRecordFlagsRaw;
+                    int raw0 = r.MajorRecordFlagsRaw;
+                    if (bosOps.Hides) raw0 |= FlagInitiallyDisabled;   // deleted by the INI: no LOD for it either
                     if ((raw0 & FlagInitiallyDisabled) != 0 && !options.IncludeInitiallyDisabled) { skippedDisabled++; return; }
                     bool parented = r.EnableParent is { } tep && !tep.Reference.IsNull;
                     // Child world copies are drawn over the city while you're inside it (the engine doesn't hide the
@@ -542,6 +557,9 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
                     if (copy is not null && (parented || (raw0 & FlagInitiallyDisabled) != 0)) { childCopyIgnored++; return; }
                     if (parented && !options.IncludeEnableParented) { skippedDisabled++; return; }
                     if (r.Placement is not { } tp) return;
+                    var treePos = bosOps.ApplyPosition(new Vector3(tp.Position.X, tp.Position.Y, tp.Position.Z));
+                    var treeRot = bosOps.ApplyRotation(new Vector3(tp.Rotation.X, tp.Rotation.Y, tp.Rotation.Z));
+                    var treeScale = bosOps.ApplyScale(r.Scale ?? 1f);
 
                     var bb = treeCache.GetOrAdd(baseKey.Value, ReadTree);
                     if (bb is null)
@@ -556,7 +574,7 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
                     }
                     var m3 = tree3d is null ? null : tree3dCache.GetOrAdd(baseKey.Value, Find3D);
                     var tr = new TreeReference(r.FormKey.ToString(), wsId,
-                        new Vector3(tp.Position.X, tp.Position.Y, tp.Position.Z), tp.Rotation.Z, r.Scale ?? 1f,
+                        treePos, treeRot.Z, treeScale,
                         runtimeIds.Resolve(r.FormKey), bb, ObjectLod: copy is not null,
                         Model3D: m3?.Path, Model3DByName: m3?.Kind is Tree3DModels.MatchKind.PlainName or Tree3DModels.MatchKind.NamedLod);
                     if (copy is not null)
@@ -600,7 +618,8 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
                     }
                 }
 
-                var raw = r.MajorRecordFlagsRaw;
+                int raw = r.MajorRecordFlagsRaw;
+                if (bosOps.Hides) raw |= FlagInitiallyDisabled;   // deleted by the INI: no LOD for it either
                 var flags = LodReferenceFlags.None;
                 if ((raw & FlagPersistent) != 0) flags |= LodReferenceFlags.Persistent;
                 if ((raw & FlagInitiallyDisabled) != 0) flags |= LodReferenceFlags.InitiallyDisabled;
@@ -610,17 +629,20 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
 
                 var p = r.Placement;
                 if (p is null) return;
+                var pos = bosOps.ApplyPosition(new Vector3(p.Position.X, p.Position.Y, p.Position.Z));
+                var rot = bosOps.ApplyRotation(new Vector3(p.Rotation.X, p.Rotation.Y, p.Rotation.Z));
+                var scale = bosOps.ApplyScale(r.Scale ?? 1f);
                 // Same for child world copies of objects: switchable ones would stay visible inside the city.
                 if (copy is not null && (flags.HasFlag(LodReferenceFlags.HasEnableParent) || flags.HasFlag(LodReferenceFlags.InitiallyDisabled)))
                 { childCopyIgnored++; return; }
 
                 // Window glow: the model's <name>glow_lod_N.nif is drawn by the SKSE plugin beyond the loaded cells, lit at night.
-                if (options.GlowWindows && copy is null && p.Position.Z > -29000f && _resolver?.GlowMeshFor(info.ModelPath) is { } glow)
+                if (options.GlowWindows && copy is null && pos.Z > -29000f && _resolver?.GlowMeshFor(info.ModelPath) is { } glow)
                 {
                     var glowGrid = glow.Level switch { 0 => DynamicGrid.Near, 1 => DynamicGrid.Far, _ => DynamicGrid.NeverFade };
                     var glowRef = new LodReference(r.FormKey.ToString(), baseKey.Value.ToString(), info.EditorId, wsId, ctx.ModKey.ToString(),
-                        new Vector3(p.Position.X, p.Position.Y, p.Position.Z), new Vector3(p.Rotation.X, p.Rotation.Y, p.Rotation.Z),
-                        r.Scale ?? 1f, new LodMeshSet(glow.Path, null, null, null), flags);
+                        pos, rot,
+                        scale, new LodMeshSet(glow.Path, null, null, null), flags);
                     var glowParent = r.EnableParent is { } gpe && !gpe.Reference.IsNull ? gpe.Reference.FormKey : (FormKey?)null;
                     glowWindows.Add(new DynamicLodReference(glowRef,
                         r.FormKey.ModKey.FileName.String, r.FormKey.ID,
@@ -632,10 +654,10 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
 
                 if (gridMesh is not null)
                 {
-                    if (p.Position.Z <= -29000f) return; // "undelete and disable" leftovers
+                    if (pos.Z <= -29000f) return; // "undelete and disable" leftovers
                     var gref = new LodReference(r.FormKey.ToString(), baseKey.Value.ToString(), info.EditorId, wsId, ctx.ModKey.ToString(),
-                        new Vector3(p.Position.X, p.Position.Y, p.Position.Z), new Vector3(p.Rotation.X, p.Rotation.Y, p.Rotation.Z),
-                        r.Scale ?? 1f, new LodMeshSet(gridMesh, null, null, null), flags);
+                        pos, rot,
+                        scale, new LodMeshSet(gridMesh, null, null, null), flags);
                     var gParent = r.EnableParent is { } gep && !gep.Reference.IsNull ? gep.Reference.FormKey : (FormKey?)null;
                     gridObjects.Add(new DynamicLodReference(gref,
                         r.FormKey.ModKey.FileName.String, r.FormKey.ID,
@@ -649,7 +671,7 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
 
                 // Initially disabled refs may be enabled by a script later; with dynamic LOD they go to the controller.
                 // ("Undelete and disable" leftovers sit far below the world and are never enabled, so they're skipped.)
-                bool switchable = copy is null && options.DynamicLod && p.Position.Z > -29000f
+                bool switchable = copy is null && options.DynamicLod && pos.Z > -29000f
                     && (flags.HasFlag(LodReferenceFlags.InitiallyDisabled) || flags.HasFlag(LodReferenceFlags.HasEnableParent));
                 if (!switchable)
                 {
@@ -663,9 +685,9 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
                     BaseEditorId: info.EditorId,
                     Worldspace: wsId,
                     WinningPlugin: ctx.ModKey.ToString(),
-                    Position: new Vector3(p.Position.X, p.Position.Y, p.Position.Z),
-                    RotationRadians: new Vector3(p.Rotation.X, p.Rotation.Y, p.Rotation.Z),
-                    Scale: r.Scale ?? 1f,
+                    Position: pos,
+                    RotationRadians: rot,
+                    Scale: scale,
                     Meshes: res.Meshes,
                     Flags: flags,
                     TextureVariant: res.Meshes.HasAny ? info.Variant?.Id : null,

@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.3.2 (2026-12-02)
+
+### Base Object Swapper: the LOD shows what the game swaps
+
+- AnvilLOD reads every `*_SWAP.ini` in the data folder before it scans, the way DynDOLOD does
+  (`dyndolod.info/Mods/Base-Object-Swapper`): the LOD gets the swapped base record's model and a reference's Base Object Swapper
+  position, rotation and scale. Until now the LOD came from the plugin records alone, so a farmhouse that Unique Northern Vanilla
+  Farmhouses swapped kept its vanilla LOD mesh and a tree that `NOTWL Pine Trees can be lowered` moved kept its old height - the
+  far view showed what the near view had replaced.
+- Reads `[Forms]`, `[Forms|location,cell,...]` (child locations included), `[References]` and `[Transforms]`, with `posA`/`posR`,
+  `rotA`/`rotR`, `scale`/`scaleA` and `flags(...)`; applies them to object LOD, tree LOD and walled-city parent copies. A reference
+  with `flags(0x00000800)` is initially disabled in game and gets no LOD.
+- Not applied, and counted in the log: `chanceR` (a different pick every load; DynDOLOD keeps the original base too), `chanceS` and
+  `chanceL` (they need Base Object Swapper's seed) and lines with several targets. Those references keep their plugin's base.
+- The scan's asset index now keeps the configs, which live at the data folder root where Mod Organizer keeps root files rather than
+  under one of the indexed folders - the reason a straight `EnumeratePaths` read found none of them.
+- New read-only command `AnvilLOD bos --mo2 <instance>`: every config, what resolves, what does not; the generate's log line names
+  the totals it applied. 11 new tests (544/544).
+
+
 ## 0.3.1 (2026-12-02)
 
 ### `compare-occlusion` now answers whether "hides more" is over-culling
