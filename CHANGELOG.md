@@ -12,6 +12,33 @@
 - The H: profile that stopped now scans to the end in 29 s with 0.3.3's numbers intact: 33 config(s), 266 base swap(s)
   everywhere, 120 by scope, 396 reference edits, 35 chance swaps, 22 unresolved names, 1,909 blocks to rebuild. 549/549 tests.
 
+### Everything since 0.2.97
+
+0.2.97 was the last published release; this build carries the seven versions after it. Each keeps its own section below, and here is the whole span in one place. 549/549 tests.
+
+**Base Object Swapper (0.3.2 - 0.3.4)**
+
+- AnvilLOD reads every `*_SWAP.ini` in the data folder before it scans, the way DynDOLOD does: the LOD gets the swapped base record's model and the reference's own position, rotation and scale, so a farmhouse that Unique Northern Vanilla Farmhouses swapped and a tree that a lowering rule moved no longer keep their vanilla far view. `[Forms]`, `[Forms|location,cell,...]` (child locations, and since 0.3.3 regions, keywords and `-name` exclusions), `[References]` and `[Transforms]` are read, with `posA`/`posR`, `rotA`/`rotR`, `scale`/`scaleA` and `flags(...)`; a reference with `flags(0x00000800)` is initially disabled in game and gets no LOD.
+- Not applied, and counted in the log: `chanceR` (a different pick every load, and DynDOLOD keeps the original base too), `chanceS`, `chanceL` and lines with several targets. Those references keep their plugin's base.
+- The configs live at the data folder root, outside the indexed folders, so a straight `EnumeratePaths` read found none of them; the scan's asset index keeps them now.
+- 0.3.4 fixes the stop that 0.3.3 introduced: a cell that is in no region gets a null `Regions` list from Mutagen rather than an empty one, so the scan died in `BosSwaps.ScopeOfCell` (`BosSwaps.cs:242`) about 22 s into a Tabula run, before a single block was built, and scan and generate both stopped. `Regions`, `cell.Location` and `record.ParentLocation` are guarded now; that profile scans to the end in 29 s with 33 configs, 266 base swaps everywhere, 120 by scope, 396 reference edits, 35 chance swaps and 22 unresolved names.
+- New read-only command `AnvilLOD bos --mo2 <instance>`: every config, what resolves, what does not.
+
+**Occlusion against DynDOLOD (0.3.0, 0.3.1)**
+
+- `AnvilLOD compare-occlusion --ours <Occlusion.esp> --theirs <Occlusion.esp> [--csv <file>] [--mo2 <instance> | --data <path>]` decodes one TVDT per CELL from both plugins and reports the cells only one side writes, the visible LOD4 blocks and the quads of every level (means over the cells both write), the cells where each hides more, the 6 lead bits and a per-worldspace table; the load order supplies the worldspace, since a CELL does not name it. It writes nothing and needs no generate. `--csv` writes one line per cell so a diff stays checkable.
+- The first H: run (120,789 cells in 65 worldspaces): ours 57,588 cells against 15,692, both 14,946; ours shows 1,596.8 LOD4 blocks per cell (61.0% hidden) against their 488.1 (88.1%); theirs hides more in 14,910 cells and ours in 36; levels 3-6 are visible in every cell of ours (100.0%) against their 8.7-14.8%.
+- 0.3.1 answers whether "hides more" is over-culling: every shared cell casts 64 seeded, jittered rays, each from a random standable point in the cell (eye 128 above the ground) to a random point of a random block in the generator's 100-cell radius, walked through the plugins' own MHDT (the exact inverse of `BuildMaxHeight`), so the test needs no scan and both plugins are judged against the same rays. A block a plugin hides that a ray reaches is a false hide. On the H: list (14,946 shared cells): 554,901 rays went to a block either side hides and 52,274 reached the ground; ours hides 4,904 of those 52,274 (9.38%) and DynDOLOD 51,083 (97.72%).
+- The review of both commands counts a cell with no worldspace, grid or MHDT in its own warning instead of dropping it, prints `-` for a worldspace only one side writes, skips an invalid MHDT, and measures the radius from the cell centre like the generator.
+
+**Water (0.2.99)**
+
+- The generate prints one `Water:` line per worldspace it built LOD for: the water the LOD uses (`WRLD` NAM3), the worldspace's own (`NAM2`) and the water the exterior cells name (`CELL` XCWT), with how many cells use one the LOD cannot show. Skyrim draws everything beyond the loaded cells with the single worldspace LOD water type, so where a cell names another water (the mouth of Solitude, `RiverWaterFlow` against the ocean's `DefaultWater`) the boundary is between two water records and no LOD change can close it.
+
+**Animated Ships and the release flow (0.2.98)**
+
+- AnvilLOD's own ship rules are added before a custom rules file, so the Animated Ships option decides whether ships get LOD, instead of a rules file that inlines DynDOLOD's no-LOD ship lines; a FormID rule still can take them over, and a ship left out is logged with the rule that won it, its file and how many references it covers.
+- `skse\build.ps1` checks each DLL it builds, `build.ps1` refuses to bundle a stale `skse\dist` copy, and `package.ps1` refreshes the installed `SKSE\<line>` DLLs from `packaging\install.local.txt` and verifies the copies; `packaging\test-version-guards.ps1` proves the refusals. 0.2.97 was deployed with the 0.2.89 plugin, and the in-game menu showed it.
 
 ## 0.3.3 (2026-12-02)
 
