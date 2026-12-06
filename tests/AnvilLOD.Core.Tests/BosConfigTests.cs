@@ -58,6 +58,28 @@ public class BosConfigTests
     }
 
     [Fact]
+    public void A_form_token_needs_no_0x_and_keeps_only_the_plugins_own_bits()
+    {
+        var file = BosFile.Parse("DL Iceberg Size Variation_SWAP.ini", """
+            [References]
+            0007700C~Skyrim.esm|Icebergsmall02|scale(1.1)
+            02005567~Skyrim.esm|Icebergsmall01|scale(1.0)
+            0x9C36E~Skyrim.esm|IcebergLarge|scale(1.1)
+            FE001804~ROPE.esp|0x804~ROPE.esp|scaleA(100)
+            """);
+
+        Assert.All(file.References, r => Assert.True(r.Reference.IsForm));
+        Assert.Equal(0x7700Cu, file.References[0].Reference.LocalFormId);
+        Assert.Equal(0x5567u, file.References[1].Reference.LocalFormId);
+        Assert.Equal(0x9C36Eu, file.References[2].Reference.LocalFormId);
+        Assert.Equal(0x804u, file.References[3].Reference.LocalFormId);
+        Assert.Equal("Skyrim.esm", file.References[0].Reference.FormPlugin);
+        Assert.False(file.References[0].Target.IsForm);
+        Assert.False(BosTarget.Parse("Icebergsmall02").IsForm);
+        Assert.False(BosTarget.Parse("NotHex~Skyrim.esm").IsForm);
+    }
+
+    [Fact]
     public void A_reference_line_carries_its_new_base_and_its_ops()
     {
         var file = BosFile.Parse("ROPE_SWAP.ini", """
