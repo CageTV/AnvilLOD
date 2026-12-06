@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.5 (2026-12-06)
+
+### Fix: a swap config that names a plugin without its `.esp` no longer stops the run
+
+- A report from a 349-plugin list stopped 3.8 s in, right after `Worldspaces with LOD settings: 34`, with
+  `ERROR: System.ArgumentException: Could not construct ModKey: JK's Dragonsreach` and no generate at all. `BosSwaps.FormOf` builds a
+  `ModKey` from the text after the `~` of a form token, and `ModKey.FromFileName` throws on a name it cannot turn into a plugin file
+  name - which `0x1A2B3~JK's Dragonsreach`, a line with the extension left off, is. It is read with `ModKey.TryFromFileName` now, so such
+  a token names no form instead: the swap is skipped and the run counts it among the unresolved names (`AnvilLOD bos` shows the line),
+  which is what the game does with the same config, since it looks a plugin up by its file name and finds none.
+- `SeasonalLod.PluginForm` has carried this exact guard for a season INI line like `Skyrim|0x1234` since it was written; the Base Object
+  Swapper reader added in 0.3.2 never got it.
+- 549/549 tests.
+
 ## 0.3.4 (2026-12-02)
 
 ### Fix: the scan no longer stops on a cell that is in no region

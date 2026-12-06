@@ -72,15 +72,22 @@ public sealed class BosSwaps
     public int RandomTransforms { get; private init; }
     public IReadOnlyList<string> Unresolved { get; private init; } = [];
 
-    /// <summary>The form a token names (<c>0x1A2B3~Plugin.esp</c>), or null when it is not a form token.</summary>
+    /// <summary>
+    /// The form a token names (<c>0x1A2B3~Plugin.esp</c>), or null when it is not a form token or names no plugin file. The plugin half
+    /// is text out of a config, so it is read with <c>TryFromFileName</c>: a line writing the plugin without its extension
+    /// (<c>0x1A2B3~JK's Dragonsreach</c>) made <c>ModKey.FromFileName</c> throw an <c>ArgumentException</c> out of the whole run. The game
+    /// looks a plugin up by its file name, so the same line names nothing there either: the swap stays unresolved, which the run counts
+    /// and <c>AnvilLOD bos</c> lists. <c>SeasonalLod.PluginForm</c> has guarded the identical read of a season INI all along.
+    /// </summary>
     private static FormKey? FormOf(BosTarget target)
     {
         if (!target.IsForm) return null;
         var token = target.Token;
         int tilde = token.IndexOf('~');
         var plugin = token[(tilde + 1)..].Trim();
-        return plugin.Length > 0 && uint.TryParse(token[2..tilde], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var id)
-            ? new FormKey(ModKey.FromFileName(plugin), id)
+        return uint.TryParse(token[2..tilde], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var id)
+            && ModKey.TryFromFileName(plugin, out var key)
+            ? new FormKey(key, id)
             : null;
     }
 
