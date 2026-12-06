@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Globalization;
 using System.Text;
 using AnvilLOD.Core.Lod;
 using AnvilLOD.Core.Pipeline;
@@ -81,12 +80,7 @@ public sealed class BosSwaps
     /// </summary>
     private static FormKey? FormOf(BosTarget target)
     {
-        if (!target.IsForm) return null;
-        var token = target.Token;
-        int tilde = token.IndexOf('~');
-        var plugin = token[(tilde + 1)..].Trim();
-        return uint.TryParse(token[2..tilde], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var id)
-            && ModKey.TryFromFileName(plugin, out var key)
+        return target.LocalFormId is { } id && ModKey.TryFromFileName(target.FormPlugin!, out var key)
             ? new FormKey(key, id)
             : null;
     }
