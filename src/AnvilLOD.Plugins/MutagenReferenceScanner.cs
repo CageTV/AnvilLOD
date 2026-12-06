@@ -309,7 +309,7 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
             if (c is not null)
             {
                 // The winning worldspace record decides the parent (the context's copy may be an older override).
-                var winning = linkCache.TryResolve<IWorldspaceGetter>(ws.FormKey, out var w) ? w : ws;
+                var winning = PartialForms.Whole(linkCache, linkCache.TryResolve<IWorldspaceGetter>(ws.FormKey, out var w) ? w : ws);
                 var parentKey = winning.Parent?.Worldspace.FormKeyNullable;
                 string? parentEdid = parentKey is { } pk && linkCache.TryResolve<IWorldspaceGetter>(pk, out var pw) ? pw.EditorID : null;
                 if (!grids.ContainsKey(c.Parent))
@@ -400,8 +400,9 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
                     && cws.Record.EditorID is { } cid)
                 {
                     if (targetsByChild.TryGetValue(cid, out var tgt)) tgt.Cells.Add((grid.Point.X, grid.Point.Y));
-                    else if (parentNames.Contains(cid) && cctx.Record.WaterHeight is { } wh && float.IsFinite(wh) && MathF.Abs(wh) < 1_000_000f
-                             && cctx.Record.Flags.HasFlag(Cell.Flag.HasWater)
+                    else if (parentNames.Contains(cid) && PartialForms.Whole(linkCache, cctx.Record) is var wc
+                             && wc.WaterHeight is { } wh && float.IsFinite(wh) && MathF.Abs(wh) < 1_000_000f
+                             && wc.Flags.HasFlag(Cell.Flag.HasWater)
                              && configs.Values.Any(c => c.Bounds is not null && c.Parent.Equals(cid, StringComparison.OrdinalIgnoreCase) && c.Covers(grid.Point.X, grid.Point.Y)))
                         parentCellWater[(cid, grid.Point.X, grid.Point.Y)] = wh;   // the cell's own water (rivers, ponds): the terrain LOD water the child hides
                 }
