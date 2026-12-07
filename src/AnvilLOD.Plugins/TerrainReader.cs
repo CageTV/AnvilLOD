@@ -42,10 +42,10 @@ public static class TerrainReader
         foreach (var cctx in game.LoadOrder.PriorityOrder.Cell().WinningContextOverrides(game.LinkCache))
         {
             ct.ThrowIfCancellationRequested();
-            var cell = cctx.Record;
+            var cell = PartialForms.Whole(game.LinkCache, cctx.Record);
             if (cell.Grid is not { } cgrid || !cell.Flags.HasFlag(Cell.Flag.HasWater)) continue;
             if (!cctx.TryGetParentSimpleContext<IWorldspaceGetter>(out var cws) || cws.Record.EditorID is not { } cwsName || !wanted.Contains(cwsName)) continue;
-            var level = cell.WaterHeight ?? cws.Record.LandDefaults?.DefaultWaterHeight;
+            var level = cell.WaterHeight ?? PartialForms.Whole(game.LinkCache, cws.Record).LandDefaults?.DefaultWaterHeight;
             // Sentinels ("no water", FLT_MAX) and nonsense values are not a surface.
             if (level is not { } wl || !float.IsFinite(wl) || MathF.Abs(wl) > 1_000_000f) continue;
             heights.SetWater(cwsName, cgrid.Point.X, cgrid.Point.Y, wl);
