@@ -244,7 +244,8 @@ public sealed class BosSwaps
         {
             var keys = new List<FormKey> { ck, worldKey };
             var keywords = new List<FormKey>();
-            if (!game.LinkCache.TryResolve<ICellGetter>(ck, out var cell)) return new CellScope(keys, keywords);
+            if (!game.LinkCache.TryResolve<ICellGetter>(ck, out var top)) return new CellScope(keys, keywords);
+            var cell = PartialForms.Whole(game.LinkCache, top);
             // A region lists the cells it covers, which is how the game knows a reference is in it (no polygon maths needed).
             // A cell with no region subrecord (interiors, child-world copies) has no Regions list at all,
             // and Location is a nullable link, so neither can be read without a guard.
