@@ -61,6 +61,11 @@ public sealed class GameContext : IDisposable
     /// <summary>Files directly in the (virtual) Data folder: name (as the game sees it) and full path on disk.</summary>
     public IEnumerable<(string Name, string FullPath)> RootFiles() => _rootFiles();
 
+    private Func<string, string?> _sksePlugin = _ => null;
+
+    /// <summary>The file the game would load from Data\SKSE\Plugins, or null. SKSE folders are not part of the asset index.</summary>
+    public string? SksePlugin(string fileName) => _sksePlugin(fileName);
+
     private GameContext(
         GameRelease release,
         ILoadOrderGetter<IModListingGetter<ISkyrimModGetter>> loadOrder,
@@ -150,6 +155,7 @@ public sealed class GameContext : IDisposable
             filter => AssetIndex.Build(o.Release, data, filter, env.LoadOrder.ListedOrder.Select(l => l.ModKey.FileName.String).ToList()),
             warnings, env);
         ctx._rootFiles = () => Directory.EnumerateFiles(data).Select(f => (Path.GetFileName(f), f));
+        ctx._sksePlugin = name => Path.Combine(data, "SKSE", "Plugins", name) is var p && File.Exists(p) ? p : null;
 
         if (ctx.MissingPlugins.Count > 0)
             warnings.Add("Outside MO2, mods installed through MO2 aren't in the Data folder. Use MO2 instance mode instead.");
@@ -175,7 +181,7 @@ public sealed class GameContext : IDisposable
     // ---------- MO2 instance mode ----------
 
     /// <summary>Top-level folders indexed from mods. Grows as later milestones need textures etc.</summary>
-    public static readonly string[] Mo2LooseRoots = ["meshes", "lodsettings", "dyndolod", "textures\\terrain\\lodgen", "grass", "seasons"];
+    public static readonly string[] Mo2LooseRoots = ["meshes", "lodsettings", "dyndolod", "textures\\terrain\\lodgen", "grass", "seasons", "baseobjectswapper"];
 
     private static GameContext OpenMo2(GameContextOptions o, IProgress<string>? progress)
     {
@@ -264,6 +270,8 @@ public sealed class GameContext : IDisposable
             BuildAssets, warnings, loadOrder)
         {
             _rootFiles = () => vdi.RootFileNames.Select(n => (n, vdi.ResolveRootFile(n)!)),
+            _sksePlugin = name => VirtualDataIndex.Build(profile, ["skse\\plugins"], o.ExcludeFolder)
+                .FindLoose("skse\\plugins\\" + name.ToLowerInvariant()) is { } p && File.Exists(p) ? p : null,
         };
     }
 

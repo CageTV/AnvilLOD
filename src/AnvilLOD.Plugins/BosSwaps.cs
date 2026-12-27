@@ -15,7 +15,18 @@ public sealed record BosRefEdit(FormKey? Target, BosTransform Transform);
 /// What a scoped rule can see of a cell: the cell's own key, its worldspace, the regions whose list the cell is in, and its
 /// location chain (a city's child locations included) with the keywords those locations carry.
 /// </summary>
-public readonly record struct CellScope(IReadOnlyList<FormKey> Keys, IReadOnlyList<FormKey> Keywords);
+public readonly record struct CellScope(IReadOnlyList<FormKey> Keys, IReadOnlyList<FormKey> Keywords, IReadOnlyList<string>? KeywordNames = null);
+
+/// <summary>One entry of a scope: <c>X</c>, <c>-X</c>, <c>*X</c> or <c>-*X</c>. A <c>*</c> entry matches part of a keyword's EditorID.</summary>
+public readonly record struct BosRule(bool Exclude, FormKey? Key, bool IsKeyword, string? Partial)
+{
+    public bool Hit(CellScope cell)
+    {
+        if (Partial is { } part) return cell.KeywordNames?.Any(n => n.Contains(part, StringComparison.OrdinalIgnoreCase)) == true;
+        if (Key is not { } key) return false;
+        return IsKeyword ? cell.Keywords.Contains(key) : cell.Keys.Contains(key);
+    }
+}
 
 /// <summary>
 /// The scope of a <c>[Forms|...]</c> line, as Base Object Swapper matches it: the cell, its worldspace, one of its regions or one
@@ -27,13 +38,27 @@ public sealed record BosScope(IReadOnlySet<FormKey> Keys, IReadOnlySet<FormKey> 
 {
     public static readonly BosScope Everywhere = new(new HashSet<FormKey>(), new HashSet<FormKey>(), new HashSet<FormKey>(), new HashSet<FormKey>());
 
-    public bool IsEverywhere => Keys.Count == 0 && Excluded.Count == 0 && Keywords.Count == 0 && ExcludedKeywords.Count == 0;
+    /// <summary><c>*X</c> and <c>-*X</c> entries.</summary>
+    public IReadOnlyList<BosRule> Partials { get; init; } = [];
 
-    public bool Matches(CellScope cell) =>
-        (Keys.Count == 0 || cell.Keys.Any(Keys.Contains))
-        && !cell.Keys.Any(Excluded.Contains)
-        && (Keywords.Count == 0 || cell.Keywords.Any(Keywords.Contains))
-        && !cell.Keywords.Any(ExcludedKeywords.Contains);
+    /// <summary>The <c>A+B</c> groups: when there are any, every entry of at least one group must hold.</summary>
+    public IReadOnlyList<IReadOnlyList<BosRule>> Groups { get; init; } = [];
+
+    /// <summary>An exact name that did not resolve: it can never match, but it still counts as a condition.</summary>
+    public bool HasUnknownInclude { get; init; }
+
+    public bool IsEverywhere => Keys.Count == 0 && Excluded.Count == 0 && Keywords.Count == 0 && ExcludedKeywords.Count == 0
+        && Partials.Count == 0 && Groups.Count == 0 && !HasUnknownInclude;
+
+    public bool Matches(CellScope cell)
+    {
+        if (cell.Keys.Any(Excluded.Contains) || cell.Keywords.Any(ExcludedKeywords.Contains)) return false;
+        if (Partials.Any(p => p.Exclude && p.Hit(cell))) return false;
+        if (Groups.Count > 0 && !Groups.Any(g => g.All(r => r.Hit(cell) != r.Exclude))) return false;
+        // Base Object Swapper: any one exact entry is enough, and separately any one * entry.
+        if ((Keys.Count > 0 || Keywords.Count > 0 || HasUnknownInclude) && !cell.Keys.Any(Keys.Contains) && !cell.Keywords.Any(Keywords.Contains)) return false;
+        return !Partials.Any(p => !p.Exclude) || Partials.Any(p => !p.Exclude && p.Hit(cell));
+    }
 }
 
 /// <summary>
@@ -54,6 +79,8 @@ public sealed class BosSwaps
     private readonly Dictionary<FormKey, List<(FormKey Target, BosScope Scope)>> _scoped = [];
     private readonly Dictionary<FormKey, BosRefEdit> _edits = [];
     private readonly Func<FormKey, FormKey, CellScope> _scopeOfCell;
+
+    private Func<FormKey, (FormKey[] Keys, string[] Names)> _keywordsOfBase { get; init; } = _ => ([], []);
 
     private BosSwaps() => _scopeOfCell = (_, _) => new CellScope([], []);
 
@@ -108,6 +135,7 @@ public sealed class BosSwaps
         foreach (var (name, fullPath) in game.RootFiles())
             if (name.EndsWith("_swap.ini", StringComparison.OrdinalIgnoreCase) && seen.Add(name))
                 sources.Add((name, () => File.Exists(fullPath) ? File.OpenRead(fullPath) : null));
+        ChooseFolder(sources, BosMajorVersion(game.SksePlugin("po3_BaseObjectSwapper.dll")), progress);
         if (sources.Count == 0) return None;
         sources.Sort((x, y) => string.CompareOrdinal(x.Name, y.Name));
 
@@ -135,7 +163,8 @@ public sealed class BosSwaps
                 if (r.Chance != BosChance.None || r.Targets.Count != 1) continue;
                 Want(r.Source);
                 Want(r.Targets[0]);
-                foreach (var s in r.Scope) Want(s.Include);
+                foreach (var s in r.Scope.SelectMany(Entries))
+                    if (s.Partial is null) Want(s.Name);
             }
             foreach (var e in f.References) { Want(e.Reference); Want(e.Target); }
         }
@@ -192,18 +221,35 @@ public sealed class BosSwaps
                 var excluded = new HashSet<FormKey>();
                 var keywords = new HashSet<FormKey>();
                 var excludedKeywords = new HashSet<FormKey>();
-                bool bad = false;
-                foreach (var s in rule.Scope)
+                var partials = new List<BosRule>();
+                var groups = new List<IReadOnlyList<BosRule>>();
+                bool unknownInclude = false;
+
+                BosRule Rule((bool Exclude, string? Partial, BosTarget Name) e)
                 {
-                    if (Resolve(s.Include) is not { } k) { unresolved.Add(s.Token); bad = true; continue; }
-                    // A keyword is matched against the locations' keywords, never against a key of its own.
-                    var set = keywordKeys.Contains(k)
-                        ? s.IsExclusion ? excludedKeywords : keywords
-                        : s.IsExclusion ? excluded : keys;
-                    set.Add(k);
+                    if (e.Partial is not null) return new BosRule(e.Exclude, null, true, e.Partial);
+                    var k = Resolve(e.Name);
+                    if (k is null) unresolved.Add(e.Name.Token);
+                    // A keyword is matched against the locations' and the base's keywords, never against a key of its own.
+                    return new BosRule(e.Exclude, k, k is { } found && keywordKeys.Contains(found), null);
                 }
-                if (bad) continue;
-                var scope = new BosScope(keys, excluded, keywords, excludedKeywords);
+
+                foreach (var token in rule.Scope)
+                {
+                    if (token.Token.Contains('+'))
+                    {
+                        groups.Add(Entries(token).Select(Rule).ToList());
+                        continue;
+                    }
+                    foreach (var entry in Entries(token))
+                    {
+                        var r = Rule(entry);
+                        if (r.Partial is not null) partials.Add(r);
+                        else if (r.Key is not { } k) unknownInclude |= !r.Exclude;
+                        else (r.IsKeyword ? (r.Exclude ? excludedKeywords : keywords) : (r.Exclude ? excluded : keys)).Add(k);
+                    }
+                }
+                var scope = new BosScope(keys, excluded, keywords, excludedKeywords) { Partials = partials, Groups = groups, HasUnknownInclude = unknownInclude };
                 if (scope.IsEverywhere) { global[source] = target; baseSwaps++; }
                 else
                 {
@@ -244,7 +290,7 @@ public sealed class BosSwaps
         {
             var keys = new List<FormKey> { ck, worldKey };
             var keywords = new List<FormKey>();
-            if (!game.LinkCache.TryResolve<ICellGetter>(ck, out var cell)) return new CellScope(keys, keywords);
+            if (!game.LinkCache.TryResolve<ICellGetter>(ck, out var cell)) return new CellScope(keys, keywords, []);
             // A region lists the cells it covers, which is how the game knows a reference is in it (no polygon maths needed).
             // A cell with no region subrecord (interiors, child-world copies) has no Regions list at all,
             // and Location is a nullable link, so neither can be read without a guard.
@@ -257,11 +303,23 @@ public sealed class BosSwaps
                 foreach (var keyword in record.Keywords ?? []) keywords.Add(keyword.FormKey);
                 location = record.ParentLocation?.FormKeyNullable;
             }
-            return new CellScope(keys, keywords);
+            var names = keywords.Select(KeywordName).OfType<string>().ToList();
+            return new CellScope(keys, keywords, names);
+        });
+
+        string? KeywordName(FormKey key) => game.LinkCache.TryResolve<IKeywordGetter>(key, out var kw) ? kw.EditorID : null;
+
+        var baseKeywords = new ConcurrentDictionary<FormKey, (FormKey[] Keys, string[] Names)>();
+        (FormKey[] Keys, string[] Names) KeywordsOfBase(FormKey baseKey) => baseKeywords.GetOrAdd(baseKey, bk =>
+        {
+            if (!game.LinkCache.TryResolve<ISkyrimMajorRecordGetter>(bk, out var record) || record is not Mutagen.Bethesda.Plugins.Aspects.IKeywordedGetter<IKeywordGetter> keyworded) return ([], []);
+            var found = (keyworded.Keywords ?? []).Select(k => k.FormKey).ToArray();
+            return (found, found.Select(KeywordName).OfType<string>().ToArray());
         });
 
         var result = new BosSwaps(ScopeOfCell)
         {
+            _keywordsOfBase = KeywordsOfBase,
             Files = sources.Select(s => s.Name).ToList(),
             BaseSwaps = baseSwaps,
             ScopedSwaps = scopedSwaps,
@@ -275,6 +333,45 @@ public sealed class BosSwaps
         foreach (var (k, v) in scoped) result._scoped[k] = v;
         foreach (var (k, v) in edits) result._edits[k] = v;
         return result;
+    }
+
+    /// <summary>The entries of one scope token: <c>-*Name</c> is one, <c>A+-B</c> is two.</summary>
+    private static IEnumerable<(bool Exclude, string? Partial, BosTarget Name)> Entries(BosTarget token)
+    {
+        foreach (var raw in token.Token.Split('+', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            bool exclude = raw.StartsWith('-');
+            var text = exclude ? raw[1..] : raw;
+            if (text.StartsWith('*')) yield return (exclude, text[1..], default);
+            else yield return (exclude, null, BosTarget.Parse(text));
+        }
+    }
+
+    /// <summary>The major version of the installed BaseObjectSwapper.dll, read from its version resource; null when it is not there.</summary>
+    internal static int? BosMajorVersion(string? dllPath)
+    {
+        if (dllPath is null) return null;
+        var data = File.ReadAllBytes(dllPath).AsSpan();
+        int at = data.LastIndexOf<byte>([0xBD, 0x04, 0xEF, 0xFE]);   // VS_FIXEDFILEINFO signature
+        return at < 0 || at + 12 > data.Length ? null : data[at + 10] | (data[at + 11] << 8);
+    }
+
+    /// <summary>
+    /// Base Object Swapper 4 reads configs only from Data\BaseObjectSwapper, older versions only from the Data root. The LOD has to
+    /// follow whichever one the game will run. With no DLL to ask, both are read.
+    /// </summary>
+    internal static void ChooseFolder<T>(List<(string Name, T Open)> sources, int? major, IProgress<string>? progress)
+    {
+        if (major is not { } version) return;
+        progress?.Report($"Base Object Swapper {version} is installed.");
+        const string Folder = "baseobjectswapper\\";
+        bool Loads((string Name, T Open) s) => version >= 4
+            ? s.Name.StartsWith(Folder, StringComparison.OrdinalIgnoreCase) && !s.Name[Folder.Length..].Contains('\\')
+            : !s.Name.Contains('\\');
+        int ignored = sources.RemoveAll(s => !Loads(s));
+        if (ignored > 0)
+            progress?.Report($"WARNING: {ignored} _SWAP.ini file(s) are not where Base Object Swapper {version} reads them "
+                + $"({(version >= 4 ? "Data\\BaseObjectSwapper" : "the Data folder itself")}), so the game does not apply them and neither does the LOD.");
     }
 
     private static void AddNames(Dictionary<string, FormKey> map, HashSet<string> needed, CancellationToken ct,
@@ -302,6 +399,9 @@ public sealed class BosSwaps
         if (_scoped.TryGetValue(baseKey, out var list))
         {
             var scope = _scopeOfCell(cell, worldspace);
+            var own = _keywordsOfBase(baseKey);
+            if (own.Keys.Length > 0)
+                scope = new CellScope(scope.Keys, [.. scope.Keywords, .. own.Keys], [.. scope.KeywordNames ?? [], .. own.Names]);
             for (int i = list.Count - 1; i >= 0; i--)
                 if (list[i].Scope.Matches(scope)) return list[i].Target;
         }

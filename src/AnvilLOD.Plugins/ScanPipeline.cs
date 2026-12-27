@@ -877,13 +877,16 @@ public static class ScanPipeline
                     Warn($"Underside failed: {ex.Message}");
                 }
             }
-            else if (natives.Count > 0)
+            else if (natives.Count > 0 || MapWorldspaces.FlatMaps(game).Count > 0)
             {
+                if (natives.Count == 0) UndersideStage.RemoveAll(output);
                 try
                 {
                     var r = UndersidePluginWriter.Write(game, [], output, natives, largeEsl);
                     if (r.NativeRefs is { Count: > 0 } ne) NativeGridObjectWriter.Write(output, ne);
-                    progress?.Report($"Native grid objects: {r.NativeReferences:N0} references on {r.NativeBases:N0} base records written to {UndersidePluginWriter.FileName} (waterfalls, windmill fans, water wheels, effects); the SKSE plugin no longer draws them. Enable {UndersidePluginWriter.FileName}{(r.EffectsPlugins == 0 ? "" : r.EffectsPlugins == 1 ? $" and {UndersidePluginWriter.EffectsFileName}" : $" and the {r.EffectsPlugins} AnvilLOD Effects*.esp files")} in your mod manager{(r.IsLight ? " (flagged ESL, no plugin slot)" : " (too many records for an ESL: a regular plugin that takes a slot)")}.");
+                    if (natives.Count == 0)
+                        progress?.Report($"Flat world map: its worldspace records are in {UndersidePluginWriter.FileName}. Enable it and load it after the map plugins.");
+                    else progress?.Report($"Native grid objects: {r.NativeReferences:N0} references on {r.NativeBases:N0} base records written to {UndersidePluginWriter.FileName} (waterfalls, windmill fans, water wheels, effects); the SKSE plugin no longer draws them. Enable {UndersidePluginWriter.FileName}{(r.EffectsPlugins == 0 ? "" : r.EffectsPlugins == 1 ? $" and {UndersidePluginWriter.EffectsFileName}" : $" and the {r.EffectsPlugins} AnvilLOD Effects*.esp files")} in your mod manager{(r.IsLight ? " (flagged ESL, no plugin slot)" : " (too many records for an ESL: a regular plugin that takes a slot)")}.");
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {

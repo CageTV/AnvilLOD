@@ -262,6 +262,14 @@ public static class UndersidePluginWriter
             done.Add(id);
         }
 
+        // A flat map mod's worldspaces go into the main plugin even when nothing else is placed there: loaded last, it puts the map
+        // back over any plugin that reverted it.
+        if (fileName == FileName)
+            foreach (var map in MapWorldspaces.FlatMaps(game))
+                if (esp.Worldspaces.All(w => w.FormKey != map.Key))
+                    map.Value.GetOrAddAsOverride(esp).MaxHeight = null;
+        MapWorldspaces.Apply(game, esp);
+
         var skipped = wanted.Where(w => !seen.Contains(w)).OrderBy(w => w, StringComparer.OrdinalIgnoreCase).ToList();
         Directory.CreateDirectory(outputFolder);
         var espPath = Path.Combine(outputFolder, fileName);

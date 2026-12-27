@@ -199,6 +199,7 @@ public static class LargeReferenceStage
             }
         }
 
+        MapWorldspaces.Apply(game, esm, fromWinner: false);   // an ESM's masters must be ESMs: take the map values only
         Directory.CreateDirectory(output);
         var path = Path.Combine(output, FileName);
         var order = game.LoadOrder.ListedOrder.Select(l => l.ModKey).Where(k => k != esm.ModKey).ToList();

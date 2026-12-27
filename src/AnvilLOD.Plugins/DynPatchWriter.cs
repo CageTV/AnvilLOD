@@ -55,6 +55,7 @@ public static class DynPatchWriter
         int skipped = report.Problems.Count(f => f.Issue == DynRefIssue.EnableStateChanged);
         if (edited.Count == 0) return new Result(null, 0, 0, skipped, new[] { "nothing to patch: no moved or removed sources" });
 
+        MapWorldspaces.Apply(game, patch);
         Directory.CreateDirectory(fullOut);
         var path = Path.Combine(fullOut, FileName);
         progress?.Report($"Writing {path}...");

@@ -141,6 +141,8 @@ public static class OcclusionStage
         var order = game.LoadOrder.ListedOrder.Select(l => l.ModKey).Where(k => k != mod.ModKey).ToList();
         // One plugin can list 254 masters. A big load order can hand a CELL to a different plugin in almost every block, and then
         // no single Occlusion.esp can override them all: Mutagen spreads the cells over Occlusion.esp, Occlusion_1.esp, ... instead.
+        int maps = MapWorldspaces.Apply(game, mod);
+        if (maps > 0) progress?.Report($"Occlusion: kept the flat world map in {maps} worldspace record(s).");
         var files = SplitPluginWriter.Write(mod, path, order);
         if (files.Count > 1)
             progress?.Report($"Occlusion: the cells' masters do not fit in one plugin (254 at most), so Mutagen split the output into "

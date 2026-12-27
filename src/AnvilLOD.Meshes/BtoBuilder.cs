@@ -112,22 +112,23 @@ public static class BtoBuilder
 
             foreach (var part in mesh.Parts)
             {
+                var material = category == LodLayers.Tree3D ? WithoutGlow(part.Material) : part.Material;
                 cats.TryGetValue(category, out var seen);
                 cats[category] = (seen.Triangles + part.TriangleCount, seen.Vertices + part.VertexCount);
                 if (part.VertexCount > MaxIndex || part.TriangleCount > MaxIndex) continue; // can't happen for valid SSE shapes
                 // A layer other than plain objects never shares a shape with another layer, even with the same material.
                 // The game puts its snow/ash LOD material on shapes by NAME, so those parts get their own shapes.
-                var shapeName = category == LodLayers.Objects ? ShapeNameFor(r.Shader, part.Material, quad.Level, snowMode) : ObjName;
-                var chunkKey = category == LodLayers.Objects ? part.Material.Key : part.Material.Key + "|layer:" + category;
+                var shapeName = category == LodLayers.Objects ? ShapeNameFor(r.Shader, material, quad.Level, snowMode) : ObjName;
+                var chunkKey = category == LodLayers.Objects ? material.Key : material.Key + "|layer:" + category;
                 // A grass density tier has its own shapes under its own node, so the SKSE plugin can hide it.
                 int tier = category == LodLayers.Grass ? part.Tier : 0;
                 if (tier > 0) chunkKey += "|tier:" + tier;
                 if (shapeName != ObjName) chunkKey += "|shape:" + shapeName;
                 if (!chunks.TryGetValue(chunkKey, out var list))
-                    chunks[chunkKey] = list = [new Chunk(part.Material, segmented, brightness) { Layer = category, ShapeName = shapeName, Tier = tier, SnowCover = snowCover }];
+                    chunks[chunkKey] = list = [new Chunk(material, segmented, brightness) { Layer = category, ShapeName = shapeName, Tier = tier, SnowCover = snowCover }];
                 var chunk = list[^1];
                 if (chunk.Vertices + part.VertexCount > MaxIndex || chunk.TriangleCount + part.TriangleCount > MaxIndex)
-                    list.Add(chunk = new Chunk(part.Material, segmented, brightness) { Layer = category, ShapeName = shapeName, Tier = tier, SnowCover = snowCover });
+                    list.Add(chunk = new Chunk(material, segmented, brightness) { Layer = category, ShapeName = shapeName, Tier = tier, SnowCover = snowCover });
                 culled += chunk.Append(part, m, rot, origin, inv, terrain, segment, pull, flatGuard, basePull);
             }
         }
@@ -198,6 +199,22 @@ public static class BtoBuilder
         });
 
         return new Result(w.ToBytes(root), ordered.Count, tris, verts, placed, skipped, culled, cats);
+    }
+
+    private const uint GlowMapFlag = 0x0000_0040;
+
+    /// <summary>
+    /// A 3D tree LOD surface without its glow map. Every logged d3d11 crash on a 3D tree block was drawing a shape with one (NSW list,
+    /// 2026-12). The emissive values go with it: without the map as a mask they would light the whole surface.
+    /// </summary>
+    private static LodMaterial WithoutGlow(LodMaterial m)
+    {
+        if ((m.ShaderFlags2 & GlowMapFlag) == 0) return m;
+        var textures = m.Textures.ToArray();
+        if (textures.Length > 2) textures[2] = "";
+        // A new record rather than "with": "with" would copy the cached grouping key of the glowing material.
+        return new LodMaterial(textures, m.ShaderFlags1, m.ShaderFlags2 & ~GlowMapFlag, m.ClampMode,
+            m.HasAlpha, m.AlphaFlags, m.AlphaThreshold, Vector3.Zero, 1f, m.Passthru);
     }
 
     internal static void WriteShader(BinaryWriter b, LodMaterial m, int texSet, bool colors)

@@ -1,5 +1,35 @@
 # Changelog
 
+## 0.3.8 (2026-12-26)
+
+### Base Object Swapper 4
+
+- With Base Object Swapper 4 installed, configs are read from `Data\BaseObjectSwapper` only; with an older one, from the Data folder
+  only, as before. Configs in the other place are counted in a warning.
+- The new condition syntax is read: `A+B` groups, `*part` keyword names, and their `-` forms. Exact entries in one line now match if
+  any one does, and the base object's own keywords count, as in Base Object Swapper.
+
+## 0.3.7 (2026-12-26)
+
+### Test fix: 3D tree LOD is written without glow maps
+
+- A repeating crash in `d3d11.dll` on a 3D tree LOD block was drawing a shape with a glow map in every logged case. 3D tree LOD shapes now
+  drop the Glow_Map flag, the glow texture and the emissive values. Distant 3D trees no longer glow. Objects and grass are unchanged.
+  Regenerate the LOD to apply it.
+
+## 0.3.6 (2026-12-26)
+
+### Fix: flat world maps (Flat World Map Framework and its paper maps) no longer turn purple
+
+- A plugin that overrides a cell brings the worldspace record with it, from the plugin that supplied the cell, not from the load order
+  winner. `AnvilLOD.esp`, the effects plugins, `AnvilLOD.esm` and `Occlusion.esp` therefore put the vanilla map camera back in Tamriel,
+  Solstheim and other worldspaces, and loaded after the map mod the map drew as a blank purple texture.
+- `AnvilLOD.esp`, the effects plugins and `Occlusion.esp` now write the load order winner's worldspace values, with the flat map's camera
+  and offsets. `AnvilLOD.esm` takes the map values only, so it gains no masters.
+- With a flat map mod in the load order, `AnvilLOD.esp` also carries every map worldspace, so it restores the map over any other plugin
+  that reverted it, when it is loaded after the map plugins. It is written even when the underside and native grid objects are off.
+- `AnvilLOD.esp` then has the map plugins as masters: run Generate again after adding or removing a map mod.
+
 ## 0.3.5 (2026-12-06)
 
 ### Fix: a swap config that names a plugin without its `.esp` no longer stops the run
