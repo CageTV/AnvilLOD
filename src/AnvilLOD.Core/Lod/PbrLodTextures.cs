@@ -54,8 +54,9 @@ public sealed class PbrLodTextures(IAssetSource assets)
     {
         var p = Normalize(original);
         if (!p.EndsWith(".dds", StringComparison.OrdinalIgnoreCase) || !p.StartsWith("textures\\", StringComparison.OrdinalIgnoreCase)) return null;
+        var name = p[(p.LastIndexOf('\\') + 1)..];
         if (p.StartsWith("textures\\anvillod\\", StringComparison.OrdinalIgnoreCase)
-            || p.EndsWith("pbr_lod.dds", StringComparison.OrdinalIgnoreCase)
+            || name.Contains("pbr_lod", StringComparison.OrdinalIgnoreCase)
             || p.StartsWith("textures\\terrain\\", StringComparison.OrdinalIgnoreCase)
             || p.StartsWith("textures\\dyndolod\\", StringComparison.OrdinalIgnoreCase)) return null;
 
@@ -72,9 +73,13 @@ public sealed class PbrLodTextures(IAssetSource assets)
             return converted;
         }
 
-        if (p.EndsWith("lod.dds", StringComparison.OrdinalIgnoreCase))
+        // TexGen names a LOD texture's PBR twin by putting "pbr_" before the last "lod" in the file name:
+        // ash01lod.dds -> ash01pbr_lod.dds, and the numbered city atlases WRBuildingsLOD01.dds -> WRBuildingsPBR_LOD01.dds. Those also sit
+        // in other lod folders (textures\dlc01\lod, a city mod's own).
+        int lod = name.LastIndexOf("lod", StringComparison.OrdinalIgnoreCase);
+        if (lod >= 0 && (p.Contains("\\lod\\", StringComparison.Ordinal) || p.EndsWith("lod.dds", StringComparison.OrdinalIgnoreCase)))
         {
-            var twin = p[..^"lod.dds".Length] + "pbr_lod.dds";
+            var twin = p[..^name.Length] + name[..lod] + "pbr_" + name[lod..];
             if (assets.Exists(twin)) { Interlocked.Increment(ref _twins); return twin; }
         }
 
