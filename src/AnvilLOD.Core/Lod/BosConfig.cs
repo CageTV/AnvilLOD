@@ -11,8 +11,24 @@ public readonly record struct BosTarget(string Token)
 {
     public bool IsEmpty => string.IsNullOrWhiteSpace(Token);
 
-    /// <summary>True for a form token (<c>0x1A2B3~Plugin.esp</c>), false for an EditorID.</summary>
-    public bool IsForm => !IsEmpty && Token.StartsWith("0x", StringComparison.OrdinalIgnoreCase) && Token.Contains('~');
+    /// <summary>True for a form token (<c>0x1A2B3~Plugin.esp</c> or <c>0001A2B3~Plugin.esp</c>), false for an EditorID.</summary>
+    public bool IsForm => LocalFormId is not null;
+
+    public uint? LocalFormId
+    {
+        get
+        {
+            int tilde = IsEmpty ? -1 : Token.IndexOf('~');
+            if (tilde <= 0 || tilde == Token.Length - 1) return null;
+            var hex = Token[..tilde].Trim();
+            if (hex.StartsWith("0x", StringComparison.OrdinalIgnoreCase)) hex = hex[2..];
+            if (hex.Length is 0 or > 8 || !uint.TryParse(hex, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out var id))
+                return null;
+            return id >> 24 == 0xFE ? id & 0xFFF : id & 0xFFFFFF;
+        }
+    }
+
+    public string? FormPlugin => IsForm ? Token[(Token.IndexOf('~') + 1)..].Trim() : null;
 
     public static BosTarget Parse(string? token) => new(token?.Trim() ?? "");
 
