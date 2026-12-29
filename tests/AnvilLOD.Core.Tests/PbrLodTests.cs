@@ -67,6 +67,22 @@ public class PbrLodTests
     }
 
     [Fact]
+    public void A_numbered_city_atlas_finds_its_TexGen_twin_and_normal_map()
+    {
+        var pbr = new PbrLodTextures(new Files("textures\\lod\\wrbuildingspbr_lod01.dds", "textures\\lod\\wrbuildingspbr_lod01_n.dds"));
+        Assert.Equal("textures\\lod\\wrbuildingspbr_lod01.dds", pbr.MapDiffuse("textures\\lod\\WRBuildingsLOD01.dds"));
+        Assert.Equal("textures\\lod\\wrbuildingspbr_lod01_n.dds", pbr.MapNormal("textures\\lod\\WRBuildingsLOD01.dds", "textures\\lod\\WRBuildingsLOD01_n.dds"));
+        Assert.Null(pbr.MapDiffuse("textures\\lod\\wrbuildingspbr_lod01.dds")); // a twin is not mapped again
+        Assert.Equal(1, pbr.TwinsUsed);
+    }
+
+    [Theory]
+    [InlineData("textures\\wsolitude\\lod\\wslod05.dds", "textures\\wsolitude\\lod\\wspbr_lod05.dds")]
+    [InlineData("textures\\dlc01\\lod\\DLC01SeRuinsLOD01.dds", "textures\\dlc01\\lod\\dlc01seruinspbr_lod01.dds")]
+    public void A_numbered_atlas_in_another_lod_folder_finds_its_twin(string atlas, string twin)
+        => Assert.Equal(twin, new PbrLodTextures(new Files(twin)).MapDiffuse(atlas));
+
+    [Fact]
     public void A_twin_wins_over_a_conversion()
     {
         var pbr = new PbrLodTextures(new Files("textures\\lod\\apbr_lod.dds", "textures\\pbr\\lod\\alod.dds"));
