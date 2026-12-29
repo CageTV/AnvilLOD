@@ -35,6 +35,7 @@ public sealed record ScanOptions(
     bool GlowWindows = false,                          // DynDOLOD's window glow meshes (<model>glow_lod_N.nif), drawn by the SKSE plugin and lit at night
     bool PbrWaterfalls = false,                        // a waterfall whose full model is PBR-patched (textures\pbr\...) is drawn with that model instead of the plain LOD one
     bool RenderTreeBillboards = false,                 // trees without a TexGen billboard get one drawn from their model (TexGen not needed for them); TexGen-skipped small plants stay out
+    bool LargeReferences = false,                      // AnvilLOD.esm will list the qualifying references no plugin lists yet, so their LOD counts as large too
     bool AnimatedShips = false);                       // Animated Ships' sailing ships were asked for: a ship model a rule keeps out of the grid objects is recorded with that rule (ScanResult.LeftOutShips), so the log can name it
 
 public sealed record ScanResult(

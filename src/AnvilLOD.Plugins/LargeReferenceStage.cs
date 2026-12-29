@@ -37,13 +37,8 @@ public static class LargeReferenceStage
         var wanted = new HashSet<string>(worldspaces, StringComparer.OrdinalIgnoreCase);
 
         // ESM-flagged plugins (an ESL-flagged ESM counts). Only they can define or override a large reference.
-        var master = game.LoadOrder.ListedOrder
-            .Where(l => l.Mod is { } m && m.ModHeader.Flags.HasFlag(SkyrimModHeader.HeaderFlag.Master))
-            .Select(l => l.ModKey).ToHashSet();
-
-        float minSize = LargeReferenceRules.DefaultMinSize;
-        foreach (var g in game.LoadOrder.PriorityOrder.GameSetting().WinningOverrides())
-            if (g.EditorID == "fLargeRefMinSize" && g is IGameSettingFloatGetter f) { minSize = f.Data ?? minSize; break; }
+        var master = LargeReferenceIndex.MasterPlugins(game);
+        float minSize = LargeReferenceIndex.MinSize(game);
 
         // The worldspaces we may list in, and everything already listed in them (by any plugin).
         var wsName = new Dictionary<FormKey, string>();
@@ -118,7 +113,7 @@ public static class LargeReferenceStage
             if (r.Placement?.Position is not { } pos) continue;
 
             var cell = CellCoord.FromWorld(pos.X, pos.Y);
-            var cellKey = new P2Int16((short)cell.X, (short)cell.Y);
+            var cellKey = ToStored(cell);
             if (!candidates.TryGetValue(wsKey, out var cells)) candidates[wsKey] = cells = [];
             if (!cells.TryGetValue(cellKey, out var list)) cells[cellKey] = list = [];
             list.Add(r.FormKey);
@@ -212,7 +207,11 @@ public static class LargeReferenceStage
         return path;
     }
 
-    private static Vector3 ToVector(P3Int16 p) => new(p.X, p.Y, p.Z);
+    internal static Vector3 ToVector(P3Int16 p) => new(p.X, p.Y, p.Z);
+
+    /// <summary>The list stores a cell as Y, X, and Mutagen hands the two numbers over in file order.</summary>
+    internal static P2Int16 ToStored(CellCoord cell) => new((short)cell.Y, (short)cell.X);
+    internal static CellCoord FromStored(P2Int16 p) => new(p.Y, p.X);
 
     /// <summary>Deletes <c>AnvilLOD.esm</c> from the output (used when the option is off).</summary>
     public static void Remove(string output)

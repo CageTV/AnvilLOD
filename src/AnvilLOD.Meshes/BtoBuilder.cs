@@ -25,6 +25,12 @@ public static class BtoBuilder
     private const int MaxIndex = ushort.MaxValue;
     private const string ObjName = "obj";
 
+    /// <summary>
+    /// Shapes of large references carry this suffix (as LODGen's do) and a BSDistantObjectLargeRefExtraData named DOLRED: the game hides their
+    /// segment of a cell while the full models are loaded through the large reference grid. Without it both are drawn in the same place.
+    /// </summary>
+    private const string LargeRefSuffix = "-LargeRef";
+
     /// <summary>How much deeper LOD8 is pulled than LOD4 (the inset of a mesh path, times this at LOD8).</summary>
     public const float Lod8InsetFactor = 2f;
 
@@ -123,6 +129,8 @@ public static class BtoBuilder
                 // A grass density tier has its own shapes under its own node, so the SKSE plugin can hide it.
                 int tier = category == LodLayers.Grass ? part.Tier : 0;
                 if (tier > 0) chunkKey += "|tier:" + tier;
+                bool large = segmented && r.Flags.HasFlag(LodReferenceFlags.LargeReference);
+                if (large) shapeName += LargeRefSuffix;
                 if (shapeName != ObjName) chunkKey += "|shape:" + shapeName;
                 if (!chunks.TryGetValue(chunkKey, out var list))
                     chunks[chunkKey] = list = [new Chunk(material, segmented, brightness) { Layer = category, ShapeName = shapeName, Tier = tier, SnowCover = snowCover }];
@@ -150,6 +158,7 @@ public static class BtoBuilder
             int alpha = c.Material.HasAlpha ? w.Reserve("NiAlphaProperty") : -1;
             int mb = w.Reserve("BSMultiBound");
             int aabb = w.Reserve("BSMultiBoundAABB");
+            int largeRef = c.ShapeName.EndsWith(LargeRefSuffix, StringComparison.Ordinal) ? w.Reserve("BSDistantObjectLargeRefExtraData") : -1;
             children.Add(mbNode);
             tris += c.TriangleCount;
             verts += c.Vertices;
@@ -165,7 +174,12 @@ public static class BtoBuilder
                 b.Write(1u);          // culling mode
             });
             if (!shapeNames.TryGetValue(c.ShapeName, out int shapeName)) shapeNames[c.ShapeName] = shapeName = w.String(c.ShapeName);
-            w.Set(shape, b => c.WriteShape(b, shapeName, origin, level, shader, alpha));
+            w.Set(shape, b => c.WriteShape(b, shapeName, origin, level, shader, alpha, largeRef));
+            if (largeRef >= 0)
+            {
+                int extraName = w.String("DOLRED");
+                w.Set(largeRef, b => { b.Write(extraName); b.Write((byte)1); });
+            }
             w.Set(shader, b => WriteShader(b, c.Material, texSet, c.HasColors));
             w.Set(texSet, b =>
             {
@@ -356,9 +370,10 @@ public static class BtoBuilder
             return (min, max);
         }
 
-        public void WriteShape(BinaryWriter b, int name, Vector3 origin, float level, int shader, int alpha)
+        public void WriteShape(BinaryWriter b, int name, Vector3 origin, float level, int shader, int alpha, int extraData = -1)
         {
-            NifWriter.WriteObjectNet(b, name);
+            if (extraData >= 0) NifWriter.WriteObjectNet(b, name, extraData);
+            else NifWriter.WriteObjectNet(b, name);
             NifWriter.WriteAvObject(b, 0xE, origin, level);
 
             var (min, max) = LocalBounds();

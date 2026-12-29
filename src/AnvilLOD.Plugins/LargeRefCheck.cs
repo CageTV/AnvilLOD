@@ -68,7 +68,7 @@ public static class LargeRefCheck
             foreach (var cell in lr)
             {
                 ct.ThrowIfCancellationRequested();
-                int cx = cell.GridPosition.X, cy = cell.GridPosition.Y;
+                var (cx, cy) = LargeReferenceStage.FromStored(cell.GridPosition);
                 foreach (var entry in cell.References)
                 {
                     if (++entries % 5000 == 0) progress?.Report($"Checked {entries:N0} large reference entries");
@@ -83,7 +83,7 @@ public static class LargeRefCheck
                     if (r.Placement?.Position is { } p)
                     {
                         var now = CellCoord.FromWorld(p.X, p.Y);
-                        int ex = entry.Position.X, ey = entry.Position.Y;     // the reference's own cell as listed
+                        var (ex, ey) = LargeReferenceStage.FromStored(entry.Position);     // the reference's own cell as listed
                         if (now.X != ex || now.Y != ey)
                         { findings.Add(new(name, cx, cy, key, LargeRefIssue.MovedCell, $"listed in cell ({ex}, {ey}), now in ({now.X}, {now.Y}) ({winner})", winner)); continue; }
                     }

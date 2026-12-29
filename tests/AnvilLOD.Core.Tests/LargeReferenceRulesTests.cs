@@ -1,3 +1,4 @@
+using AnvilLOD.Plugins;
 using System.Numerics;
 using AnvilLOD.Core.World;
 
@@ -38,5 +39,13 @@ public class LargeReferenceRulesTests
         Assert.True(LargeReferenceRules.StartsDisabled(0x10c00));
         Assert.False(LargeReferenceRules.StartsDisabled(0x400));
         Assert.Equal(512f, LargeReferenceRules.DefaultMinSize);
+    }
+
+    [Fact]
+    public void The_list_stores_a_cell_as_Y_X()
+    {
+        // Skyrim.esm lists 00089FB1 (Whiterun's wall, cell 5, -3) as -3, 5.
+        Assert.Equal(new CellCoord(5, -3), LargeReferenceStage.FromStored(new Noggog.P2Int16(-3, 5)));
+        Assert.Equal(new Noggog.P2Int16(-3, 5), LargeReferenceStage.ToStored(new CellCoord(5, -3)));
     }
 }
