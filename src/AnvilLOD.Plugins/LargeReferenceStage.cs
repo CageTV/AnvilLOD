@@ -118,7 +118,7 @@ public static class LargeReferenceStage
             if (r.Placement?.Position is not { } pos) continue;
 
             var cell = CellCoord.FromWorld(pos.X, pos.Y);
-            var cellKey = new P2Int16((short)cell.X, (short)cell.Y);
+            var cellKey = ToStored(cell);
             if (!candidates.TryGetValue(wsKey, out var cells)) candidates[wsKey] = cells = [];
             if (!cells.TryGetValue(cellKey, out var list)) cells[cellKey] = list = [];
             list.Add(r.FormKey);
@@ -213,6 +213,10 @@ public static class LargeReferenceStage
     }
 
     private static Vector3 ToVector(P3Int16 p) => new(p.X, p.Y, p.Z);
+
+    /// <summary>The list stores a cell as Y, X, and Mutagen hands the two numbers over in file order.</summary>
+    internal static P2Int16 ToStored(CellCoord cell) => new((short)cell.Y, (short)cell.X);
+    internal static CellCoord FromStored(P2Int16 p) => new(p.Y, p.X);
 
     /// <summary>Deletes <c>AnvilLOD.esm</c> from the output (used when the option is off).</summary>
     public static void Remove(string output)
