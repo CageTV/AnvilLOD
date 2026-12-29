@@ -46,7 +46,8 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
 
     private sealed record ParentCopyTarget(ParentCopyWorld Config, FormKey WorldKey, HashSet<(int X, int Y)> Cells, HashSet<(int X, int Y)> NavmeshCells, HashSet<(int X, int Y)> LandCells);
 
-    private sealed record BaseInfo(string ModelPath, string?[]? Mnam, bool DistantFlag, string? EditorId, string FormIdKey, TextureVariant? Variant = null, LodShaderKind Shader = LodShaderKind.None);
+    private sealed record BaseInfo(string ModelPath, string?[]? Mnam, bool DistantFlag, string? EditorId, string FormIdKey, TextureVariant? Variant = null, LodShaderKind Shader = LodShaderKind.None,
+        (Vector3 Min, Vector3 Max)? LargeBounds = null);   // set when the base type can be a large reference
 
     /// <param name="resolver">Rules + named-LOD index. Null = MNAM only with the default level mapping.</param>
     /// <param name="childCopies">Child worldspaces (walled cities) whose references also go into the parent's LOD.</param>
@@ -173,9 +174,19 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
                 variant = TextureVariant.Create(model.DataRelativePath.Path, alts);
                 variants.TryAdd(variant.Id, variant);
             }
+            var bounds = rec switch
+            {
+                IStaticGetter s => s.ObjectBounds,
+                IMoveableStaticGetter ms when LargeReferenceRules.MoveableStaticQualifies(ms.MajorRecordFlagsRaw) => ms.ObjectBounds,
+                _ => null,
+            };
             return new BaseInfo(model.DataRelativePath.Path, mnam, distant, rec.EditorID,
-                LodRules.FormIdKey(fk.ModKey.ToString(), fk.ID), variant, shaderKind);
+                LodRules.FormIdKey(fk.ModKey.ToString(), fk.ID), variant, shaderKind,
+                bounds is null ? null : (LargeReferenceStage.ToVector(bounds.First), LargeReferenceStage.ToVector(bounds.Second)));
         }
+
+        var largeRefs = new LargeReferenceIndex(_game, _assets, options.LargeReferences);
+        long largeMarked = 0;
 
         // 2b) Trees: billboard per TREE base (TexGen/LODGen naming), runtime FormIDs from the load order.
         var treeCache = new ConcurrentDictionary<FormKey, TreeBillboard?>();
@@ -679,6 +690,10 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
                     if (flags.HasFlag(LodReferenceFlags.HasEnableParent) && !options.IncludeEnableParented) { skippedDisabled++; return; }
                 }
 
+                if (copy is null && info.LargeBounds is { } lb && !flags.HasFlag(LodReferenceFlags.InitiallyDisabled)
+                    && largeRefs.IsLarge(wsCtx.Record.FormKey, wsId, r.FormKey, ctx.ModKey, CellCoord.FromWorld(pos.X, pos.Y), lb.Min, lb.Max, scale))
+                { flags |= LodReferenceFlags.LargeReference; largeMarked++; }
+
                 var lodRef = new LodReference(
                     FormKey: r.FormKey.ToString(),
                     BaseFormKey: baseKey.Value.ToString(),
@@ -713,6 +728,9 @@ public sealed class MutagenReferenceScanner : IReferenceScanner
                 }
             }
         }
+
+        progress?.Report($"Large references: LOD of {largeMarked:N0} references marked, so the game hides it where it shows their full models"
+            + (largeRefs.KeepsOverridden ? " (including overridden ones, which LOD Refresh Bug Fix keeps)" : ""));
 
         // 3c) Child copies: drop the ones the parent already has (same base or same LOD mesh within 32 units), e.g.
         //     city walls that exist in both worldspaces. Placeholders with a different model (Dragonsreach's

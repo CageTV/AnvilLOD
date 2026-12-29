@@ -37,13 +37,8 @@ public static class LargeReferenceStage
         var wanted = new HashSet<string>(worldspaces, StringComparer.OrdinalIgnoreCase);
 
         // ESM-flagged plugins (an ESL-flagged ESM counts). Only they can define or override a large reference.
-        var master = game.LoadOrder.ListedOrder
-            .Where(l => l.Mod is { } m && m.ModHeader.Flags.HasFlag(SkyrimModHeader.HeaderFlag.Master))
-            .Select(l => l.ModKey).ToHashSet();
-
-        float minSize = LargeReferenceRules.DefaultMinSize;
-        foreach (var g in game.LoadOrder.PriorityOrder.GameSetting().WinningOverrides())
-            if (g.EditorID == "fLargeRefMinSize" && g is IGameSettingFloatGetter f) { minSize = f.Data ?? minSize; break; }
+        var master = LargeReferenceIndex.MasterPlugins(game);
+        float minSize = LargeReferenceIndex.MinSize(game);
 
         // The worldspaces we may list in, and everything already listed in them (by any plugin).
         var wsName = new Dictionary<FormKey, string>();
@@ -212,7 +207,7 @@ public static class LargeReferenceStage
         return path;
     }
 
-    private static Vector3 ToVector(P3Int16 p) => new(p.X, p.Y, p.Z);
+    internal static Vector3 ToVector(P3Int16 p) => new(p.X, p.Y, p.Z);
 
     /// <summary>The list stores a cell as Y, X, and Mutagen hands the two numbers over in file order.</summary>
     internal static P2Int16 ToStored(CellCoord cell) => new((short)cell.Y, (short)cell.X);

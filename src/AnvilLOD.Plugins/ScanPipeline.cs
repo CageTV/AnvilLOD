@@ -284,7 +284,7 @@ public static class ScanPipeline
             progress?.Report("Parent > Child copies need DynDOLOD's Configs folder (set the DynDOLOD install folder); none written.");
         var scanner = new MutagenReferenceScanner(game, assets, resolver, childCopies);
         // The PBR option also picks the PBR-patched waterfall models (Community Shaders only), when the load order has them.
-        var scan = scanner.Scan(req.Scan with { PbrWaterfalls = req.PbrLod, AnimatedShips = animatedShips }, progress, ct);
+        var scan = scanner.Scan(req.Scan with { PbrWaterfalls = req.PbrLod, AnimatedShips = animatedShips, LargeReferences = req.LargeReferences }, progress, ct);
         if (scan.Grids.Count == 0)
             Warn(req.Scan.Worldspaces is { Count: > 0 } ws
                 ? $"None of the requested worldspaces ({string.Join(", ", ws)}) has a LODSettings\\<name>.lod file in loose files or BSAs."
