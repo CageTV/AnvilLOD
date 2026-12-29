@@ -54,26 +54,31 @@ public sealed class TreeCardSource : ISyntheticMeshSource
     public string? Fingerprint(string path)
     {
         if (!Owns(path)) return null;
-        var (dds, normal, txt) = Files(path[Prefix.Length..]);
+        var (dds, normal, txt, _) = Files(path[Prefix.Length..]);
         return $"c{Version}|b{_brightness:F3}|{_assets.Fingerprint(dds)}|{_assets.Fingerprint(normal)}|{_assets.Fingerprint(txt)}";
     }
 
     public LodMesh? Build(string path) => _cache.GetOrAdd(path, p => Create(p[Prefix.Length..]));
 
-    /// <summary>Prefers the front view (<c>_1.dds</c> + <c>_1_n.dds</c>), which TexGen renders with a normal map.</summary>
-    private (string Dds, string Normal, string Txt) Files(string plainDds)
+    /// <summary>
+    /// Prefers the front view (<c>_1.dds</c> + <c>_1_n.dds</c>), which TexGen renders with a normal map. A tree TexGen rendered as a
+    /// single view has only the plain picture.
+    /// </summary>
+    private (string Dds, string Normal, string Txt, bool FirstView) Files(string plainDds)
     {
         var stem = plainDds.EndsWith("_1.dds", StringComparison.OrdinalIgnoreCase) ? plainDds[..^6] : plainDds[..^4];
-        return (stem + "_1.dds", stem + "_1_n.dds", stem + ".txt");
+        bool firstView = _assets.Exists(stem + "_1.dds");
+        var view = firstView ? stem + "_1" : stem;
+        return (view + ".dds", view + "_n.dds", stem + ".txt", firstView);
     }
 
     private LodMesh? Create(string plainDds)
     {
-        var (dds, normal, txt) = Files(plainDds);
+        var (dds, normal, txt, firstView) = Files(plainDds);
         if (!_assets.Exists(dds) || !_assets.TryOpen(txt, out var st)) return null;
         string text;
         using (var reader = new StreamReader(st)) text = reader.ReadToEnd();
-        var bb = TreeBillboard.Parse(dds, text, useFirstView: true);
+        var bb = TreeBillboard.Parse(dds, text, useFirstView: firstView);
         if (bb is null) return null;
 
         var material = new LodMaterial(
