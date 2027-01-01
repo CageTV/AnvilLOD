@@ -766,6 +766,23 @@ namespace AnvilLOD
 		return raw;
 	}
 
+	namespace
+	{
+		/// The engine takes every child of the object root (from the third on) for a loaded cell. When it collects what to draw it leaves out
+		/// a cell's children 0, 1 and 4, child 2 in worldspaces with fixed dimensions, and the first part of child 6. Our root is such a child,
+		/// so a copy in one of those slots was never drawn (after loading in: the ones closest to the player). Slots 0 to 6 stay empty.
+		void AttachCopy(RE::NiNode* a_root, RE::NiAVObject* a_copy)
+		{
+			constexpr std::uint16_t kFirstDrawnSlot = 7;
+			const auto&             children = a_root->GetChildren();
+			std::uint16_t           slot = kFirstDrawnSlot;
+			while (slot < children.capacity() && children[slot]) {
+				++slot;
+			}
+			a_root->SetAt(slot, a_copy);
+		}
+	}
+
 	void Controller::Show(Item& a_item)
 	{
 		auto* root = Root();
@@ -787,7 +804,7 @@ namespace AnvilLOD
 		}
 		node->local.rotate = a_item.rot;
 		node->local.scale = a_item.scale;
-		root->AttachChild(node, true);
+		AttachCopy(root, node);
 		node->SetAppCulled(false);
 
 		const auto& settings = Settings::Get();
